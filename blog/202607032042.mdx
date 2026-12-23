@@ -1,0 +1,66 @@
+---
+title: '用Vite Plus管理Node版本'
+description: '装了 Vite+ 之后，可以用 vp env 命令管理 Node 版本，不必再多装 nvm 或 fnm。'
+keywords: ['Node', 'Vite Plus']
+---
+
+<Info>发布于 2026-07-03</Info>
+
+## 背景
+
+以前管理 Node 版本通常要用 nvm、fnm 或 `pnpm env` 之类的工具，装了 Vite+ 之后就不必再多装一个了。
+
+根据 Vite+ 官方文档，它不仅管理前端工具链，还内置了 Node.js 和包管理器（pnpm、npm、yarn、bun）的版本管理能力，可以用同一套命令完成工具链与运行时版本的切换。
+
+## 官方文档
+
+[Vite+ - 环境管理](https://viteplus.dev/guide/env#manage)
+
+## 下载特定版本 Node
+
+```sh
+vp env install 26.4.0
+```
+
+## 切换全局 Node 版本
+
+```sh
+vp env default 26.4.0
+```
+
+## 常用命令
+
+```sh
+# 查看当前解析到的环境（Node 版本、来源、包管理器）
+vp env current
+
+# 查看本地已安装的 Node 版本
+vp env list
+
+# 查看可安装的远程版本（只看 LTS）
+vp env list-remote --lts
+
+# 卸载某个版本
+vp env uninstall 26.4.0
+
+# 查看实际使用的 node 路径
+vp env which node
+```
+
+## 在项目中固定版本
+
+全局默认版本只影响没有声明版本的项目。团队协作时更推荐在项目里固定版本：
+
+```sh
+# 在当前项目中固定 Node 与 pnpm 版本
+vp env pin 26.4.0 pnpm@10
+```
+
+`pin` 会把版本写入项目配置（`.node-version`、`devEngines` 等），Vite+ 在进入该目录时会自动切换到对应版本。
+
+## 说明
+
+- `vp env install` 只负责下载，不会改变当前使用的版本；切换全局版本用 `vp env default`，切换项目版本用 `vp env pin`。
+- `vp env use` 只对当前 shell 生效，适合临时测试某个版本。
+- 如果项目仍在使用 nvm、fnm 等工具，迁移时注意清理旧的 PATH 配置，避免两套版本管理器互相干扰。
+- 同时使用 pnpm 管理运行时和 Vite+ 管理运行时时，二者可能各自下载不同版本。按官方文档在 `pnpm-workspace.yaml` 中设置 `runtimeOnFail: ignore` 与 `pmOnFail: ignore`，把版本控制权交给 Vite+。

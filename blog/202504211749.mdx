@@ -1,0 +1,90 @@
+---
+title: '对应用(.exe、.dll等)进行签名防杀'
+description: '自己编译的小工具常被杀毒软件误报，本文记录用自签名证书对程序签名的流程。'
+keywords: ['Sign', 'Secure', 'EXE']
+---
+
+<Info>发布于 2025-04-21</Info>
+
+## 背景
+
+自己编译的小工具经常被杀毒软件误报，原因之一是文件没有数字签名。给程序加上签名后，至少可以让系统识别「这个文件来自某个发布者」，降低被误判的概率。
+
+需要说明的是，**自签名证书只能解决「文件未被篡改」的校验问题，并不能让 SmartScreen 直接放行**。真正消除警告需要购买受信任的代码签名证书，并积累一定的下载信誉。本文记录的是自签名流程，适合内部工具或测试。
+
+> 原文参考：[How do I create a self-signed certificate for code signing on Windows?](https://stackoverflow.com/questions/84847/how-do-i-create-a-self-signed-certificate-for-code-signing-on-windows)
+
+## 创建自签名证书颁发机构（CA）
+
+打开 Visual Studio 的开发人员命令提示符（需要其中的 `makecert`、`pvk2pfx`、`signtool`）：
+
+```sh
+makecert -r -pe -n "CN=My CA" -ss CA -sr CurrentUser -a sha256 -cy authority -sky signature -sv MyCA.pvk MyCA.cer
+```
+
+参数说明：
+
+- `-r`：创建自签名证书；
+- `-pe`：将私钥标记为可导出；
+- `-ss CA -sr CurrentUser`：把证书写入当前用户的 `CA` 存储；
+- `-a sha256`：使用 SHA-256 算法；
+- `-cy authority`：证书类型为 CA；
+- `-sv MyCA.pvk`：私钥输出文件。
+
+## 信任/导入 CA 证书
+
+```sh
+certutil -user -addstore Root MyCA.cer
+```
+
+这一步把自建 CA 加入当前用户的根证书存储，之后由它签发的证书才会被系统信任。
+
+## 创建代码签名证书（SPC）
+
+```sh
+makecert -pe -n "CN=My SPC" -a sha256 -cy end -sky signature -ic MyCA.cer -iv MyCA.pvk -sv MySPC.pvk MySPC.cer
+```
+
+`-ic` 和 `-iv` 指定签发者证书和私钥，`-cy end` 表示这是终端实体证书。
+
+## 将证书和密钥转换为 PFX 文件
+
+```sh
+pvk2pfx -pvk MySPC.pvk -spc MySPC.cer -pfx MySPC.pfx
+```
+
+`signtool` 需要 PFX 格式。转换过程中会提示设置密码，后续签名时要用到。
+
+## 使用证书对代码进行签名
+
+```sh
+signtool sign /v /f MySPC.pfx /fd SHA256 /t http://timestamp.comodoca.com/authenticode "要签名的程序路径.dll"
+```
+
+- `/f`：指定 PFX 文件；
+- `/fd SHA256`：指定文件摘要算法；
+- `/t`：指定时间戳服务器。带时间戳的签名在证书过期后仍然有效。
+
+### 可选的时间戳服务
+
+```Batch
+http://timestamp.verisign.com/scripts/timstamp.dll
+http://timestamp.globalsign.com/scripts/timstamp.dll
+http://timestamp.comodoca.com/authenticode
+http://timestamp.digicert.com
+```
+
+部分旧地址可能已经停止服务，失败时换一个重试即可。
+
+## 验证签名
+
+```sh
+signtool verify /pa /v "要签名的程序路径.dll"
+```
+
+## 注意事项
+
+- **不要泄露 `.pvk` 和 `.pfx`**：拿到私钥的人可以冒充你的发布者身份签名。
+- **自签名 ≠ 免杀**：杀毒软件仍可能基于行为或特征判定为风险，签名只能降低「未知发布者」带来的怀疑。
+- **证书有效期**：自签名证书可以设置较长有效期，但过期后已签名的文件需要重新签名（带时间戳的除外）。
+- **批量签名**：可以对整个目录批量执行，`signtool sign /f ... /fd SHA256 /t ... *.exe`。

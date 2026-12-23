@@ -1,0 +1,351 @@
+---
+title: 'Gin+原生JS，实现一套AES+RSA混合加密数据传输流程'
+description: 'RSA 安全但慢，AES 快但密钥难分发，混合加密用 RSA 加密 AES 密钥，再用 AES 加密业务数据。'
+keywords: ['Gin', 'AES', 'RSA']
+---
+
+<Info>发布于 2022-11-09</Info>
+
+## 为什么要混合加密
+
+非对称加密（RSA）安全性好，但运算慢，且能加密的数据长度受密钥长度限制；对称加密（AES）速度快，适合加密大量数据，但密钥分发是个难题。
+
+混合加密把两者的优点结合起来：**用 RSA 加密 AES 密钥，再用 AES 加密真正的业务数据**。这样既避免了 RSA 的性能和长度限制，又解决了 AES 密钥的传输问题。
+
+本文实现一套从前端到后端、除 Gin 框架外不依赖任何第三方库的极简版本，加密能力全部来自 Go 标准库和浏览器原生 Web Crypto API。
+
+## 流程梳理
+
+1. 客户端生成一个 AES 密钥（建议存放在内存或 Cookie 中）。
+2. 服务端生成一对 RSA 密钥（`private.pem` + `public.pem`）。
+3. 服务端开启一个接口，接收任意请求方法，把 RSA 公钥以 `Set-Cookie` 标头塞进客户端浏览器的 Cookie（用 base64 传输，避免特殊字符问题）。
+4. 客户端从 Cookie 取出服务端给的 RSA 公钥，进行 base64 解码。
+5. 客户端用**服务端 RSA 公钥加密客户端的 AES 密钥**，再用该 AES 密钥加密要传输的敏感消息，最后把「加密后的 AES 密钥」和「密文」一起 POST 给后端（两者均为 base64）。
+6. 服务端收到数据后，先用 RSA 私钥解密出客户端的 AES 密钥。
+7. 服务端创建 GCM 模式实例，从加密数据中提取 nonce（初始化向量）和密文，调用 `Open` 解密，得到原始明文。
+
+## 服务端（Gin）
+
+### 生成 RSA 密钥对
+
+生成后保存到本地。如果密钥已存在，或已在其他位置生成，可以跳过这一步。
+
+```go /util/create_rsa.go
+package util
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// GenerateAndSaveRSAKeyPair 生成RSA密钥对并保存到文件
+func GenerateAndSaveRSAKeyPair(savePath string, bits int) error {
+	priv, pub, err := generateRSAKeyPair(bits)
+	if err != nil {
+		return err
+	}
+	privPath, pubPath := filepath.Join(savePath, "private.pem"), filepath.Join(savePath, "public.pem")
+	if err := saveKeyToFile(priv, privPath, "RSA PRIVATE KEY"); err != nil {
+		return err
+	}
+	return saveKeyToFile(pub, pubPath, "RSA PUBLIC KEY")
+}
+
+// generateRSAKeyPair 生成RSA密钥对
+func generateRSAKeyPair(bits int) (*rsa.PrivateKey, *rsa.PublicKey, error) {
+	priv, err := rsa.GenerateKey(rand.Reader, bits)
+	if err != nil {
+		return nil, nil, err
+	}
+	return priv, &priv.PublicKey, nil
+}
+
+// saveKeyToFile 按密钥类型生成PEM并写入文件
+func saveKeyToFile(key interface{}, path, pemType string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	var pemBlock *pem.Block
+	switch k := key.(type) {
+	case *rsa.PrivateKey:
+		privBytes := x509.MarshalPKCS1PrivateKey(k)
+		pemBlock = &pem.Block{Type: pemType, Bytes: privBytes}
+	case *rsa.PublicKey:
+		pubBytes, err := x509.MarshalPKIXPublicKey(k)
+		if err != nil {
+			return err
+		}
+		pemBlock = &pem.Block{Type: pemType, Bytes: pubBytes}
+	default:
+		return fmt.Errorf("unsupported key type: %T", key)
+	}
+	return pem.Encode(file, pemBlock)
+}
+```
+
+### 主程序
+
+```go main.go
+package main
+
+import (
+	"a/middleware"
+	"a/util"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"fmt"
+	"io/ioutil"
+	"log"
+
+	"github.com/gin-gonic/gin"
+)
+
+var rsaPrivateKey *rsa.PrivateKey
+var rsaPublicKey *rsa.PublicKey
+
+// RSA密钥本地存放文件夹
+var keyPath = "./key"
+
+// 从文件中加载密钥
+func loadKeyFromFile(path string) ([]byte, error) {
+	return ioutil.ReadFile(path)
+}
+
+// 检查并加载密钥
+func checkAndLoadKeys() error {
+	if err := loadRSAPrivateKey(); err != nil {
+		return err
+	}
+	return loadRSAPublicKey()
+}
+
+// 加载RSA私钥
+func loadRSAPrivateKey() error {
+	keyBytes, err := loadKeyFromFile(keyPath + "/private.pem")
+	if err != nil {
+		return err
+	}
+	block, _ := pem.Decode(keyBytes)
+	rsaPrivateKey, err = x509.ParsePKCS1PrivateKey(block.Bytes)
+	return err
+}
+
+// 加载RSA公钥
+func loadRSAPublicKey() error {
+	keyBytes, err := loadKeyFromFile(keyPath + "/public.pem")
+	if err != nil {
+		return err
+	}
+	block, _ := pem.Decode(keyBytes)
+	publicKey, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return err
+	}
+	rsaPublicKey = publicKey.(*rsa.PublicKey)
+	return nil
+}
+
+// 将公钥转换为Base64编码的字符串
+func publicKeyToBase64(publicKey *rsa.PublicKey) (string, error) {
+	publicKeyBytes, err := x509.MarshalPKIXPublicKey(publicKey)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(publicKeyBytes), nil
+}
+
+// 解密AES密钥
+func decryptAESKey(encryptedAESKey []byte) ([]byte, error) {
+	return rsa.DecryptOAEP(sha256.New(), nil, rsaPrivateKey, encryptedAESKey, nil)
+}
+
+// 接口函数-发布RSA公钥，客户端请求此接口自动获取RSA公钥并存入Cookie
+func getPublicKeyHandler(c *gin.Context) {
+	pubKeyPemBase64, _ := publicKeyToBase64(rsaPublicKey)
+	c.SetCookie("publicKey", pubKeyPemBase64, 3600, "/", "", false, false)
+	c.JSON(200, gin.H{"code": 200, "rsa_pub_key": pubKeyPemBase64})
+}
+
+// 接口函数-客户端发送给服务端密文
+func postDecryptHandler(c *gin.Context) {
+	// 读取表单字段，字段名需与前端保持一致
+	encryptedAESKey := c.PostForm("encrypted_aes_key")
+	encryptedData := c.PostForm("encrypted_data")
+
+	decodedEncryptedAESKey, err := base64.StdEncoding.DecodeString(encryptedAESKey)
+	if err != nil {
+		c.JSON(400, gin.H{"code": 400, "msg": "AES密钥格式错误"})
+		return
+	}
+	decodedEncryptedData, err := base64.StdEncoding.DecodeString(encryptedData)
+	if err != nil {
+		c.JSON(400, gin.H{"code": 400, "msg": "密文格式错误"})
+		return
+	}
+
+	aesKey, err := decryptAESKey(decodedEncryptedAESKey)
+	if err != nil {
+		c.JSON(400, gin.H{"code": 400, "msg": "AES密钥解密失败"})
+		return
+	}
+
+	block, err := aes.NewCipher(aesKey)
+	if err != nil {
+		c.JSON(400, gin.H{"code": 400, "msg": "AES密钥无效"})
+		return
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		c.JSON(400, gin.H{"code": 400, "msg": "GCM初始化失败"})
+		return
+	}
+
+	nonceSize := gcm.NonceSize()
+	if len(decodedEncryptedData) < nonceSize {
+		c.JSON(400, gin.H{"code": 400, "msg": "密文长度不足"})
+		return
+	}
+	nonce, ciphertext := decodedEncryptedData[:nonceSize], decodedEncryptedData[nonceSize:]
+
+	decryptedData, err := gcm.Open(nil, nonce, ciphertext, nil)
+	if err != nil {
+		c.JSON(400, gin.H{"code": 400, "msg": "数据解密失败"})
+		return
+	}
+
+	c.JSON(200, gin.H{"code": 200, "raw_data": string(decryptedData)})
+}
+
+func main() {
+	r := gin.Default()
+	// 生成并保存RSA密钥对，指定密钥长度为2048位
+	if err := util.GenerateAndSaveRSAKeyPair(keyPath, 2048); err != nil {
+		log.Fatalf("生成密钥失败: %v", err)
+	}
+	if err := checkAndLoadKeys(); err != nil {
+		panic(err)
+	}
+	// 跨域中间件，自行安排
+	r.Use(middleware.CORS())
+	// 设置路由
+	r.GET("/get", getPublicKeyHandler)
+	r.POST("/post", postDecryptHandler)
+	fmt.Print("\n>> 服务启动于 http://localhost:8077\n\n")
+	r.Run(":8077")
+}
+```
+
+## 客户端（HTML）
+
+页面上放一个输入框和一个发送按钮，在控制台查看响应：
+
+```html index.html
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>客户端加密示例</title>
+    <script>
+      const util = {
+        ab2base64: buf => btoa(String.fromCharCode(...new Uint8Array(buf))),
+        base642ab: base64 => Uint8Array.from(atob(base64), c => c.charCodeAt(0)).buffer,
+      }
+
+      async function encryptMessage(message) {
+        // 1. 生成一次性 AES-GCM 密钥
+        const aesKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, [
+          'encrypt',
+          'decrypt',
+        ])
+
+        // 2. 获取服务端 RSA 公钥
+        const publicKeyResponse = await fetch('/get')
+        const publicKeyPEM = (await publicKeyResponse.json()).rsa_pub_key
+        const publicKey = await crypto.subtle.importKey(
+          'spki',
+          util.base642ab(publicKeyPEM),
+          { name: 'RSA-OAEP', hash: 'SHA-256' },
+          true,
+          ['encrypt'],
+        )
+
+        // 3. 用 RSA 公钥加密 AES 密钥
+        const exportedAESKey = await crypto.subtle.exportKey('raw', aesKey)
+        const encryptedAESKey = await crypto.subtle.encrypt(
+          { name: 'RSA-OAEP' },
+          publicKey,
+          exportedAESKey,
+        )
+
+        // 4. 用 AES 密钥加密消息，并把 IV 拼在密文前面
+        const iv = crypto.getRandomValues(new Uint8Array(12))
+        const encryptedMessage = await crypto.subtle.encrypt(
+          { name: 'AES-GCM', iv },
+          aesKey,
+          new TextEncoder().encode(message),
+        )
+        const ivAndEncryptedMessage = new Uint8Array(iv.length + encryptedMessage.byteLength)
+        ivAndEncryptedMessage.set(iv)
+        ivAndEncryptedMessage.set(new Uint8Array(encryptedMessage), iv.length)
+
+        // 5. 发送，字段名需与服务端 c.PostForm 保持一致
+        const formData = new FormData()
+        formData.append('encrypted_aes_key', util.ab2base64(encryptedAESKey))
+        formData.append('encrypted_data', util.ab2base64(ivAndEncryptedMessage))
+        const res = await fetch('/post', { method: 'POST', body: formData })
+        console.log(await res.json())
+      }
+    </script>
+  </head>
+  <body>
+    <h1>客户端RSA+AES混合加密示例</h1>
+    <form onsubmit="event.preventDefault(); encryptMessage(message.value)">
+      <label for="message">加密前的消息:</label>
+      <input type="text" id="message" name="message" />
+      <button type="submit">加密并发送</button>
+    </form>
+  </body>
+</html>
+```
+
+## 关键点说明
+
+1. **RSA-OAEP + SHA-256**：Go 的 `rsa.DecryptOAEP(sha256.New(), ...)` 与浏览器的 `{ name: 'RSA-OAEP', hash: 'SHA-256' }` 必须完全对应，任何一项不一致都会解密失败。
+2. **公钥格式**：服务端用 `x509.MarshalPKIXPublicKey` 输出 SPKI 格式，前端 `importKey` 的第一个参数也要写 `'spki'`。
+3. **AES-GCM 的 nonce**：GCM 的 nonce 长度是 12 字节。前端把 IV 拼在密文前，服务端按 `nonceSize` 切开，两边约定必须一致。
+4. **GCM 自带完整性校验**：`gcm.Open` 解密失败时会返回错误，说明密文被篡改或密钥不匹配，应直接拒绝请求，而不是返回部分数据。
+5. **base64 只是编码**：它不提供任何安全性，作用只是让二进制数据能放进表单和 Cookie。
+
+## 注意事项
+
+- **示例每次启动都会重新生成并覆盖密钥**：`GenerateAndSaveRSAKeyPair` 在 `main` 中无条件调用，重启后旧公钥立即失效，前端缓存的公钥也就无法再解密。实际项目应改为「文件存在则直接加载」：
+
+  ```go
+  if _, err := os.Stat(keyPath + "/private.pem"); os.IsNotExist(err) {
+      if err := util.GenerateAndSaveRSAKeyPair(keyPath, 2048); err != nil {
+          log.Fatalf("生成密钥失败: %v", err)
+      }
+  }
+  ```
+
+- **本文是教学示例，不是完整的安全方案**。生产环境还应启用 HTTPS，否则中间人可以直接替换公钥。
+- **每次请求都应使用新的 AES 密钥**：示例中的密钥是一次性的，这样即使某次密文泄露，也不影响其他请求。
+- **RSA 2048 位最多加密约 190 字节**，只适合加密 AES 密钥，不要用来直接加密业务数据。
+- **公钥接口没有防篡改机制**：攻击者可以伪造公钥做中间人攻击。真实场景需要证书或预先共享的可信公钥。
+- **错误处理**：示例对错误做了简化处理，实际项目中应记录日志、统一返回结构，避免把内部错误细节暴露给客户端。

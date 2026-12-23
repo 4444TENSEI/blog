@@ -1,0 +1,70 @@
+---
+title: '本地SSL证书生成'
+description: '本地开发时某些浏览器 API 需要安全上下文，可用 mkcert 生成本地可信的证书。'
+keywords: ['SSL', 'Project', 'Tools']
+---
+
+<Info>发布于 2025-05-07</Info>
+
+## 为什么需要本地证书
+
+本地开发时，某些浏览器 API（如摄像头、剪贴板、Service Worker、地理位置等）只在安全上下文（HTTPS 或 `localhost`）下可用。用局域网 IP 或自定义域名访问开发服务器时，就需要一张本地可信的证书。
+
+`mkcert` 可以生成一张由本地 CA 签发的证书，并自动把该 CA 加入系统信任列表，浏览器就不会再报「不安全」。
+
+## 下载
+
+[mkcert Releases](https://github.com/FiloSottile/mkcert/releases)
+
+根据系统下载对应的可执行文件，放到一个方便调用的目录即可。
+
+## 让系统信任
+
+```powershell
+./mkcert -install
+```
+
+这一步会在系统中创建本地 CA 并安装到信任存储。Firefox 使用独立的证书库，如果需要，还要额外执行 `mkcert -install` 后按提示导入，或手动在 Firefox 的设置中导入 CA。
+
+## 生成证书
+
+```powershell
+./mkcert example.com localhost 127.0.0.1 192.168.1.10
+```
+
+可以一次传入多个域名或 IP，生成的证书会同时包含这些条目。命令执行后会得到两个文件：
+
+```text
+example.com+3.pem       # 证书
+example.com+3-key.pem   # 私钥
+```
+
+把这两个文件配置到开发服务器中即可，例如 Vite：
+
+```ts vite.config.ts
+import fs from 'node:fs'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  server: {
+    https: {
+      cert: fs.readFileSync('./certs/example.com+3.pem'),
+      key: fs.readFileSync('./certs/example.com+3-key.pem'),
+    },
+  },
+})
+```
+
+## 查询证书路径
+
+```powershell
+./mkcert -CAROOT
+```
+
+该命令会输出本地 CA 的存放目录，其中包含 `rootCA.pem` 和 `rootCA-key.pem`。**`rootCA-key.pem` 相当于本机所有证书的签发权限，不要分享或提交到仓库中。**
+
+## 注意事项
+
+- 证书默认有效期为两年多，过期后重新生成即可。
+- 只有安装了同一个本地 CA 的设备才会信任该证书。手机等设备需要单独导入 `rootCA.pem`。
+- 这些证书仅用于本地开发，不能用于生产环境。

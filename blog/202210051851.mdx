@@ -1,0 +1,94 @@
+---
+title: "封装开源了一个调用Alist API进行前端文件上传的JS库，支持CDN引入"
+description: "把上传逻辑整理成可通过CDN直接引入的Alist文件上传JS库，支持并发和进度回调。"
+keywords: ["Alist", "JS", "NPM"]
+---
+
+<Info>发布于 2022-10-05</Info>
+
+为了方便后期调用 Alist 进行文件上传，我把之前一篇文章里的 JS 部分整理成了一个可以通过 CDN 直接引入的库。
+
+相比每次复制粘贴代码，封装成库之后有几个好处：上传逻辑集中维护、参数有统一默认值、支持并发和进度回调，接入时只需要实例化一次。
+
+![image-01](https://unmei.fun/img/blog/202210051851/01.png)
+
+## 项目开源地址
+
+<Card title="点击查看" icon="github" href="https://github.com/4444TENSEI/AlistUploaderJS">
+AlistUploaderJS
+</Card>
+
+## 使用示例
+
+通过 CDN 引入后即可调用（HTML）：
+
+```html demo.html
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>简单示例-AlistUploaderJS</title>
+    <!-- CDN 引入 -->
+    <script src="https://testingcf.jsdelivr.net/gh/4444TENSEI/AlistUploaderJS@0.1.3/npm/alist-uploader.js"></script>
+  </head>
+
+  <body>
+    <input type="file" id="fileInput" multiple />
+    <button type="button" onclick="uploadFiles()">上传</button>
+
+    <script>
+      const alistUploaderOptions = new AlistUploader({
+        // [必须]你的 Alist 服务地址
+        baseUrl: 'https://alist.example.com',
+        // [必须]Alist 账号
+        username: 'admin',
+        // [必须]Alist 密码
+        password: '123456',
+        // [必须]上传到哪个目录，例如要传到 "https://alist.example.com/webdav"，则照下方填写
+        uploadRootFolder: 'webdav',
+        // [可选]上传并发数量，默认值为 1
+        concurrency: 3,
+        // [可选]为每次上传自动创建以时间命名（14 位数字）的文件夹，默认 false
+        createTimestampFolder: true,
+        // [可选]控制台调试开关，默认 false
+        debug: true,
+        // [可选]版本号信息输出开关，默认 true
+        showVersionInfo: true,
+        // [可选]上传类型，默认 "stream"（流式传输），也可设置为 "form"（表单方式）
+        uploadMethod: 'stream',
+      })
+
+      // 上传按钮
+      function uploadFiles() {
+        const files = document.getElementById('fileInput').files
+        alistUploaderOptions.on('complete', allSuccess => {
+          alert(allSuccess ? '所有文件上传完成！' : '部分文件上传失败。')
+        })
+        alistUploaderOptions.uploadFiles(files).catch(error => {
+          console.error('上传出错:', error)
+        })
+      }
+    </script>
+  </body>
+</html>
+```
+
+## 参数说明
+
+| 参数                    | 必填 | 默认值   | 说明                     |
+| ----------------------- | ---- | -------- | ------------------------ |
+| `baseUrl`               | 是   | -        | Alist 服务地址           |
+| `username`              | 是   | -        | 登录账号                 |
+| `password`              | 是   | -        | 登录密码                 |
+| `uploadRootFolder`      | 是   | -        | 上传目标目录             |
+| `concurrency`           | 否   | `1`      | 并发上传数量             |
+| `createTimestampFolder` | 否   | `false`  | 自动创建时间命名的文件夹 |
+| `uploadMethod`          | 否   | `stream` | `stream` 或 `form`       |
+
+## 注意事项
+
+- **不要把账号密码写死在前端代码里**。这个库适合个人使用或内网环境，公开站点应改为由后端代理上传，或使用 Alist 提供的有限权限账号。
+- **CDN 地址建议锁定版本**（如 `@0.1.3`），避免上游更新导致行为变化。
+- **大文件上传**：`stream` 模式内存占用更低，但需要服务端支持分块传输；`form` 模式兼容性更好。
+- **跨域配置**：如果 Alist 与页面不在同一域名下，需要在 Alist 中正确配置 CORS。

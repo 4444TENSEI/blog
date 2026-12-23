@@ -1,0 +1,71 @@
+---
+title: 'Oxc全家桶插件玩法'
+description: '在 VSCode 中安装 Oxc 扩展，用 Oxfmt 保存时格式化、用 Oxlint 获得实时 Lint 提示。'
+keywords: ['VSCode', 'Oxc', 'Oxlint', 'Oxfmt']
+---
+
+<Info>发布于 2026-02-25</Info>
+
+## 概要
+
+`Oxc` 是一套用 `Rust` 编写的 JavaScript 工具链，目标是打造高性能、完整的一站式前端基础设施，涵盖解析、Lint、格式化等环节。
+
+对个人开发者来说，最省事的用法是直接在 VSCode 插件市场安装对应的扩展：不用改动项目的构建配置，就能在编辑器里获得实时提示和保存时格式化。
+
+<Note>
+官方文档指出，编辑器扩展会调用项目内的 `oxlint --lsp`，因此 **`oxlint` 仍需作为开发依赖安装在项目里**；只有 Oxfmt 的格式化能力可以完全由扩展提供。
+</Note>
+
+## VSCode 插件
+
+在扩展市场搜索并安装 `Oxc`，插件内部包含了：
+
+- Oxlint：替代 ESLint 的 Lint 工具
+- Oxfmt：替代 Prettier 的格式化工具
+
+## Oxfmt
+
+Oxfmt 号称 `Prettier` 的替代者。使用方式在插件详情页写得很清楚，修改 `.vscode/settings.json`，添加以下配置，即可在保存文件时自动格式化：
+
+```json [.vscode/settings.json]
+{
+  "editor.defaultFormatter": "oxc.oxc-vscode",
+  "editor.formatOnSave": true,
+  "editor.formatOnSaveMode": "file"
+}
+```
+
+对于不支持的文件格式需要单独配置。例如 `Markdown` 文件可以继续交给 Prettier 处理：
+
+```json [.vscode/settings.json]
+{
+  "[mdc]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  }
+}
+```
+
+## Oxlint
+
+Oxlint 适合作为 ESLint 的补充或替代。如果项目中已有 ESLint，可以先只开启编辑器提示，观察规则差异后再决定是否迁移。
+
+```json [.vscode/settings.json]
+{
+  "editor.codeActionsOnSave": {
+    "source.fixAll.oxc": "always"
+  }
+}
+```
+
+按官方文档，编辑器扩展实际调用的是项目内的 `oxlint --lsp`，因此需要在项目中安装它：
+
+```sh
+pnpm add -D oxlint
+```
+
+## 注意事项
+
+- `editor.formatOnSaveMode: "file"` 会格式化整个文件，而不是仅格式化修改的部分，对大型文件可能产生较多 diff。
+- 插件内的 Oxfmt 与项目里安装的 Prettier 可能产生格式冲突，团队项目应统一选择一种。
+- Oxc 仍在快速迭代，规则和行为可能随版本变化，升级后建议先检查一次格式化的结果。
+- 如果想在 CI 中统一检查，仍建议把 oxlint 安装为项目依赖并写入脚本，而不是只依赖编辑器插件。

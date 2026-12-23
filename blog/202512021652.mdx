@@ -1,0 +1,63 @@
+---
+title: '在Nuxt Content项目中无意间发现的一个TS导包规则Bug'
+description: '从 @nuxt/content 导入类型时，import { type X } 会构建报错，而 import type { X } 不会。'
+keywords: ['Nuxt']
+---
+
+<Info>发布于 2025-12-02</Info>
+
+## 问题现象
+
+在 Nuxt Content 项目中，从 `@nuxt/content` 导入类型时，下面两种写法在 TypeScript 看来几乎等价，但只有第二种能正常构建：
+
+```ts [demo.ts]
+// 报错的写法
+import { type ArticlesEnCollectionItem } from '@nuxt/content'
+// 不报错的写法
+import type { ArticlesEnCollectionItem } from '@nuxt/content'
+```
+
+## 触发的报错输出
+
+```text
+[15:28:01]  ERROR  Pre-transform error: Importing directly from module entry-points
+is not allowed. [importing @nuxt/content from src/pages/about/news/components/CardNewsInfo/index.vue]
+  Plugin: vite:import-analysis
+  File: D:/xxx/src/pages/about/news/components/CardNewsInfo/index.vue:64:48
+  7  |  import { useModel as _useModel, defineComponent as _defineComponent } from "vue";
+  8  |  import { useImage } from "@vueuse/core";
+  9  |  import {} from "@nuxt/content";
+     |                  ^
+  10 |
+  11 |  import { useI18n } from 'vue-i18n';
+```
+
+注意报错中显示的是 `import {} from "@nuxt/content"`：类型被擦除后，这行导入并没有消失，而是变成了一个空导入，依然会触发 Vite 的入口检查。
+
+## 原因
+
+`import { type X } from '...'` 和 `import type { X } from '...'` 在 TypeScript 中语义接近，但对打包器来说并不完全一样。
+
+- 前者对 Vite 来说依然是「普通的值导入 + 类型修饰」。即便最终只用到类型，模块解析阶段仍会去解析 `@nuxt/content` 的入口，从而命中「禁止从入口导入」的规则。
+- 后者是纯类型导入，编译后会被完全擦除，不会生成任何 `require` / `import` 调用。对 Vite 而言根本不存在这次导入，自然不会触发检查。
+
+相关修复讨论：[nuxt/nuxt#33550](https://github.com/nuxt/nuxt/pull/33550)
+
+## 结论
+
+1. `import { type X } from 'pkg'`：对 TS 是类型导入，但在解析阶段仍会被当作一次真实的模块导入处理。
+2. `import type { X } from 'pkg'`：纯类型导入，编译后被移除，不参与 Vite 的模块解析和优化。
+
+因此当你**只需要类型**时，优先使用 `import type { ... } from '...'`，既能避免这类限制，也能减少无意义的运行时依赖。
+
+## 实践建议
+
+- 可以在 ESLint 中开启 `@typescript-eslint/consistent-type-imports`，自动把类型导入统一成 `import type`。
+- 如果同时需要导入值和类型，可以分开写：
+
+  ```ts
+  import { queryCollection } from '#imports'
+  import type { ArticlesEnCollectionItem } from '@nuxt/content'
+  ```
+
+- 这个问题不限于 Nuxt Content，任何对入口导入有限制的库（尤其是使用了 `exports` 字段的包）都可能遇到。

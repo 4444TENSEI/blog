@@ -1,0 +1,241 @@
+---
+title: 'Win系统注册独立WebDav服务'
+description: '用 WinSW 把 webdav 程序注册为 Windows 服务，实现开机自启、后台静默运行并挂载为网络磁盘。'
+keywords: ['Windows', 'WebDav']
+---
+
+<Info>发布于 2026-01-23</Info>
+
+## 目标
+
+在 Windows 上搭一个随系统启动、后台静默运行的 WebDAV 服务，把某个目录挂载成网络磁盘。整个方案由两部分组成：
+
+| 组件   | 作用                                                      |
+| ------ | --------------------------------------------------------- |
+| WinSW  | 把普通 `.exe` 包装成 Windows 服务，实现开机自启和崩溃重启 |
+| webdav | 实际提供 WebDAV 协议的服务端程序                          |
+
+## WinSW
+
+> 用于把 `.exe` 注册为服务，实现静默自启、长期运行。
+
+GitHub：[下载地址](https://github.com/winsw/winsw/releases/latest)
+
+下载后得到 `WinSW-x64.exe`，把它重命名为便于识别的名字（例如 `webdav-service.exe`），与目标程序放在同一目录。
+
+### 配置文件
+
+配置文件名必须与 WinSW 可执行文件同名：`winsw.exe` 对应 `winsw.xml`，`webdav-service.exe` 对应 `webdav-service.xml`。
+
+完整的配置项说明见 [官方文档](https://github.com/winsw/winsw/blob/v3/docs/xml-config-file.md)，这里只保留最常用的部分：
+
+```xml [webdav-service.xml]
+<service>
+    <!-- 服务 ID，必须在整个 Windows 系统中唯一 -->
+    <id>webdav</id>
+
+    <!-- 要启动的可执行文件路径，%BASE% 表示当前配置文件所在目录 -->
+    <executable>%BASE%\webdav.exe</executable>
+
+    <!-- 服务在「服务」管理界面中显示的名称 -->
+    <name>WebDAV Service</name>
+
+    <!-- 服务描述 -->
+    <description>本地 WebDAV 文件服务</description>
+
+    <!-- 启动参数 -->
+    <arguments>-c config.yaml</arguments>
+
+    <!-- 工作目录，配置文件中的相对路径以此为准 -->
+    <workingdirectory>%BASE%</workingdirectory>
+
+    <!-- 不显示控制台窗口 -->
+    <hidewindow>true</hidewindow>
+
+    <!-- 启动类型：Automatic 自动 / Manual 手动 -->
+    <startmode>Automatic</startmode>
+
+    <!-- 崩溃后自动重启 -->
+    <onfailure action="restart" delay="10 sec"/>
+    <onfailure action="restart" delay="30 sec"/>
+
+    <!-- 日志目录与滚动策略 -->
+    <logpath>%BASE%\logs</logpath>
+    <log mode="roll-by-size">
+        <sizeThreshold>10240</sizeThreshold>
+        <keepFiles>8</keepFiles>
+    </log>
+</service>
+```
+
+更完整的示例（包含账户、安全描述符、环境变量、启动前下载等选项）可以参考官方仓库中的 [complete.xml](https://github.com/winsw/winsw/blob/v3/samples/complete.xml)，扩展功能的说明见 [extensions 文档](https://github.com/winsw/winsw/blob/master/docs/extensions/extensions.md)，安全描述符格式见 [SDDL 说明](https://docs.microsoft.com/windows/win32/secauthz/security-descriptor-definition-language)。
+
+### 安装
+
+```sh
+./webdav-service install
+```
+
+执行后会在同目录生成 `webdav-service.wrapper.log`，排查启动问题时先看这个文件。
+
+### 启动
+
+```sh
+./webdav-service start
+```
+
+其他常用命令：
+
+```sh
+./webdav-service stop      # 停止
+./webdav-service restart   # 重启
+./webdav-service uninstall # 卸载
+```
+
+### 注意事项
+
+<Danger>
+服务注册后，不要随意移动配置中指定的 `.exe` 路径，否则服务将无法启动。确实需要移动时，先卸载服务再重新安装。
+</Danger>
+
+如果服务启动失败，可以移除后重装。以**管理员身份**运行：
+
+```sh
+sc delete 服务名
+```
+
+## webdav
+
+> 开源的 WebDAV 服务，把程序放在需要开启 WebDAV 的目录下即可。
+
+GitHub：[下载地址](https://github.com/hacdias/webdav/releases/latest)
+
+### 配置文件
+
+```yaml [config.yaml]
+# 网络相关设置
+address: 0.0.0.0 # 监听地址，0.0.0.0 表示监听所有可用的网络接口
+port: 6065 # 监听端口
+
+# TLS 相关设置
+tls: false # 是否启用 HTTPS
+cert: cert.pem # 证书文件路径
+key: key.pem # 私钥文件路径
+
+# 应用于 WebDAV 路径的前缀，默认为 '/'
+prefix: /
+
+# 调试日志，默认为 false
+debug: false
+
+# 是否禁用探测文件内容类型（Content-Type），默认为 false
+noSniff: false
+
+# 服务器是否运行在可信代理之后。为 true 时，
+# 将使用 X-Forwarded-For 头记录登录尝试的远程地址（如果存在）
+behindProxy: false
+
+# 用户连接后可以访问的目录。
+# 除非用户定义了属于自己的 directory，否则使用此目录。默认为 '.'
+directory: .
+
+# 用户的默认权限，不区分大小写：
+# C（创建）、R（读取）、U（更新）、D（删除），可组合，默认为 "R"
+permissions: CRUD
+
+# 用户的默认权限规则，默认为空。
+# 规则按从后到前的顺序应用，即从列表末尾开始，第一个匹配的规则生效。
+# 规则中的路径总是相对于用户的目录
+rules: []
+
+# 用户自定义规则与全局规则的关系：
+# - overwrite：用户规则覆盖全局规则
+# - append：用户规则追加在全局规则之后
+# 默认为 overwrite
+rulesBehavior: overwrite
+
+# 日志配置
+log:
+  format: console # console 或 json
+  colors: true # 仅 console 格式有效
+  outputs:
+    - stderr
+
+# CORS 配置
+cors:
+  enabled: false
+  credentials: true # 是否允许携带凭据（如 cookies）
+  allowed_headers:
+    - Depth # WebDAV 常用头，用于指定操作深度
+  allowed_hosts:
+    - http://localhost:8080
+  allowed_methods:
+    - GET
+  exposed_headers:
+    - Content-Length
+    - Content-Range
+
+# 用户列表。为空时不需要认证；
+# 非空时自动启用 Basic Authentication
+users:
+  - username: admin
+    password: admin
+
+# 如果将认证委托给其他服务，可以禁用 WebDAV 自身的密码检查：
+# noPassword: true
+
+# 其他用户配置示例：
+#   - username: john
+#     password: "{bcrypt}$2y$10$..."
+#     directory: /another/path
+#   - username: "{env}ENV_USERNAME"
+#     password: "{env}ENV_PASSWORD"
+#   - username: basic
+#     password: basic
+#     permissions: CRUD
+#     rules:
+#       - path: /some/file
+#         permissions: none
+#       - path: /public/access/
+#         permissions: CRUD
+#       - regex: "^.+.js$"
+#         permissions: RU
+```
+
+**安全提醒**：示例中的 `admin/admin` 只适合本机测试。公网或局域网共享时务必改成强密码，并优先使用 bcrypt 形式，避免配置文件泄露后密码被直接读取。
+
+### 访问 WebDAV
+
+**方式一：运行窗口**
+
+`Win + R` 输入：
+
+```text
+\\localhost@6065\DavWWWRoot
+```
+
+Windows 的 WebDAV 重定向器要求 UNC 路径中带上端口（`@端口`），`DavWWWRoot` 是 WebDAV 的虚拟根路径。
+
+**方式二：映射网络驱动器**
+
+在「此电脑」上右键 →「映射网络驱动器」，地址填写：
+
+```text
+http://127.0.0.1:6065/
+```
+
+同一局域网内的其他设备，把 `127.0.0.1` 换成运行服务那台机器的内网 IP 即可：
+
+```text
+http://192.168.1.10:6065/
+```
+
+勾选「使用其他凭据连接」，输入配置文件中的用户名和密码。
+
+### 常见问题
+
+- **提示「WebClient」服务未启动**：Windows 的 WebDAV 客户端依赖 `WebClient` 服务，需要在「服务」中把它设为手动或自动并启动。
+- **无法写入文件**：检查配置中的 `permissions` 是否包含 `C`、`U`、`D`，以及目录本身的 NTFS 权限。
+- **Office 打开文件报错**：Windows WebDAV 对 Office 的临时文件支持不佳，可以在注册表中调整 `FileSizeLimitInBytes`，或改用 RaiDrive 等第三方客户端。
+- **局域网访问慢**：Windows 默认对 WebDAV 有大小限制，大文件传输建议通过反向代理或更换客户端。
+- **HTTPS**：直接开启 `tls` 需要准备证书；更常见的做法是在前面加一层 Caddy/Nginx 反向代理，由代理统一处理证书。

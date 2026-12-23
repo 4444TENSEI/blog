@@ -1,0 +1,70 @@
+---
+title: 'Tailwind+Vue滚动视差'
+description: '视差效果的核心是 background-attachment: fixed，让背景固定、前景滚动形成层次感。'
+keywords: ['Tailwind']
+---
+
+<Info>发布于 2025-08-10</Info>
+
+## 原理
+
+视差效果的核心是 `background-attachment: fixed`（Tailwind 中的 `bg-fixed`）。它让背景图相对于视口固定，而不是跟随元素滚动，于是滚动时前景内容移动、背景保持不动，形成层次感。
+
+## 循环多图
+
+```vue
+<template>
+  <!-- 父容器必须指定 relative -->
+  <div class="relative h-[500vh]">
+    <!-- 滚动视差背景容器 -->
+    <div
+      v-for="(image, index) in images"
+      :key="`bg-parallax-${index}`"
+      :class="['h-screen', 'bg-cover bg-center bg-fixed']"
+      :style="{
+        backgroundImage: `url(${image})`,
+      }"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+  const images = [
+    'https://picsum.photos/id/1000/1600/1600',
+    'https://picsum.photos/id/1002/1600/1600',
+    'https://picsum.photos/id/1021/1600/1600',
+    'https://picsum.photos/id/1022/1600/1600',
+    'https://picsum.photos/id/1023/1600/1600',
+  ]
+</script>
+```
+
+父容器的高度决定了滚动距离，每个子元素占满一屏，滚动时依次切换背景图。
+
+## 单图
+
+单图场景下，背景层需要覆盖整个父容器，同时不能挡住内容，因此要控制 `z-index`：
+
+```vue
+<template>
+  <!-- 父容器必须指定 relative -->
+  <div class="relative h-[500vh]">
+    <!-- 滚动视差背景容器 -->
+    <div
+      :class="[
+        'bg-[url(https://picsum.photos/id/1023/1600/1600)]',
+        'absolute inset-0 z-[-1]',
+        'size-full bg-cover bg-center bg-fixed',
+      ]"
+    />
+  </div>
+</template>
+```
+
+## 注意事项
+
+- **`bg-fixed` 在移动端表现不一致**：iOS Safari 和部分 Android 浏览器对 `background-attachment: fixed` 支持不佳，可能出现背景不固定或直接不显示的问题。移动端建议改用 `transform` + `scroll` 事件或 CSS `view-timeline` 实现。
+- **性能开销**：固定背景会触发额外的合成层，图片较大时滚动可能掉帧，建议压缩图片并使用合适的分辨率。
+- **父容器需要 `relative`**：绝对定位的背景层以最近的定位祖先为基准，缺少 `relative` 会跑到视口外。
+- **`z-[-1]` 的层叠陷阱**：负 z-index 可能让背景落到父级背景之后。如果父元素有背景色，需要调整层级或给内容层设置 `relative z-10`。
+- **`h-[500vh]` 只是示例**：实际高度应按内容长度设置，否则会出现大片空白滚动区。

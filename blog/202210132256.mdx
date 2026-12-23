@@ -1,0 +1,107 @@
+---
+title: '在Python中优雅的导包：使用__init__.py，以及相对路径写法'
+description: '封装 SDK 时，用 __init__.py 做统一导出入口，包内部使用相对路径互相引用。'
+keywords: ['Best Practices']
+---
+
+<Info>发布于 2022-10-13</Info>
+
+## 背景
+
+在封装 SDK 的过程中，最影响使用体验的往往不是功能本身，而是导入方式。如果用户需要写出这样一长串路径：
+
+```python
+from plugin.Meow.modules.aaa import module_aaa
+from plugin.Meow.service.bbb import service_bbb
+```
+
+既冗长又暴露了内部目录结构，后续重构时还会破坏调用方代码。
+
+本文记录一种常见的组织方式：用 `__init__.py` 做统一的导出入口，包内部则使用相对路径互相引用。
+
+- 重点查看 `__init__.py` 和 `main.py` 的导包写法。
+- 包内部使用相对路径互导，参考 `aaa.py`：它在顶部用相对路径导入了 `ccc.py` 中的函数。
+
+## 目录结构
+
+```text
+plugin/
+└── Meow/
+    ├── __init__.py      # 统一导出入口
+    ├── info.py          # 组合多个模块的上层函数
+    ├── modules/
+    │   └── aaa.py
+    └── service/
+        ├── bbb.py
+        └── ccc.py
+```
+
+## 代码示例
+
+<CodeGroup>
+
+```python main.py
+from plugin.Meow import package_abc, module_aaa, service_bbb, service_ccc
+
+# 直接运行 info.py 中的函数，它已经组合了所有功能
+package_abc()
+# 内部函数也可以单独调用
+module_aaa()
+service_bbb()
+service_ccc()
+```
+
+```python plugin/Meow/__init__.py
+from .info import package_abc
+from .modules.aaa import module_aaa
+from .service.bbb import service_bbb
+from .service.ccc import service_ccc
+```
+
+```python plugin/Meow/info.py
+from .modules.aaa import module_aaa
+from .service.bbb import service_bbb
+
+
+def package_abc():
+    module_aaa()
+    service_bbb()
+    print("提示: package_abc函数执行完毕\n")
+```
+
+```python plugin/Meow/modules/aaa.py
+from ..service.ccc import service_ccc
+
+# 相对路径导包时，在 from 后方使用两个半角点 ".." 进入上一级
+# 此处的 from ..service.ccc import service_ccc 表示：
+# 回到上一级目录、进入 service 文件夹、引入 ccc.py 中的 service_ccc 函数
+def module_aaa():
+    print("module_aaa函数")
+    # 在 module_aaa 内部调用相对路径导入的 service_ccc
+    service_ccc()
+```
+
+```python plugin/Meow/service/bbb.py
+def service_bbb():
+    print("service_bbb函数")
+```
+
+```python plugin/Meow/service/ccc.py
+def service_ccc():
+    print("service_ccc函数")
+```
+
+</CodeGroup>
+
+## 要点说明
+
+1. **`__init__.py` 决定包的公开接口**：在 `__init__.py` 中导入的内容，外部可以直接从包名导入，相当于给 SDK 定义了一套稳定的 API。内部目录怎么调整，只要 `__init__.py` 的导出不变，调用方就不受影响。
+2. **一个点表示当前包，两个点表示上级包**：`from . import x` 是同级，`from ..service import x` 是上一级的 `service` 子包。超过两个点的写法（`...`）虽然合法，但可读性很差，应尽量避免。
+3. **相对导入只能用于包内**：以脚本方式直接运行 `python aaa.py` 时会报 `attempted relative import with no known parent package`，因为此时文件不属于任何包。调试时可以用 `python -m plugin.Meow.modules.aaa` 运行。
+4. **用 `__all__` 控制导出**：在 `__init__.py` 中声明 `__all__ = ['package_abc', ...]`，可以明确 `from plugin.Meow import *` 时导出哪些名字。
+
+## 补充建议
+
+- 循环导入是包内相对引用最常见的问题。如果两个模块互相 import，可以把公共部分抽到第三个模块，或把导入语句延迟到函数内部。
+- 对外发布的 SDK 建议同时提供 `py.typed` 标记和类型注解，使用者才能获得完整的类型提示。
+- 如果包结构较复杂，可以考虑用 `src` 布局（`src/package_name/`），避免测试时意外导入到本地目录中的同名包。

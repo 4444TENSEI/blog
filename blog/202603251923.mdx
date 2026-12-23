@@ -1,0 +1,54 @@
+---
+title: '前端开发规范：不应在URL中带下划线或大写字母'
+description: 'Nuxt 项目的页面文件名和路由路径应使用全小写的 kebab-case，避免下划线和大写字母。'
+keywords: ['Frontend', 'Best Practice']
+---
+
+<Info>发布于 2026-03-25</Info>
+
+## 问题
+
+在一个 Nuxt 前端项目中，如果页面文件名或路由路径包含以下内容：
+
+- **下划线 `_`**（除非是动态路由使用的 `_slug.vue`、`[[slug]].vue` 这类约定）
+- **大写字母**（CamelCase 或 PascalCase）
+
+<Warning>
+构建时（`nuxt build` 或 `nuxt generate`）会发出警告，提示 URL 中不应出现下划线或大写字母。
+</Warning>
+
+## 最佳实践
+
+<Check>
+使用横杠 `-`（kebab-case）分隔单词，并保持全部小写。
+</Check>
+
+正确示例：
+
+- `pages/user-profile.vue` → `/user-profile`
+- `pages/blog/post-detail.vue` → `/blog/post-detail`
+- `pages/admin/user-management/index.vue` → `/admin/user-management`
+
+## 原因
+
+### 1. SEO 友好性（最重要）
+
+- Google 官方推荐 URL 中的单词用连字符（hyphen `-`）分隔，而不是下划线。
+- 下划线 `_` 会被搜索引擎视为**一个单词的一部分**，例如 `user_profile` 会被当成单个词。
+- 连字符 `-` 会被视为**单词分隔符**，`user-profile` 会被拆成 `user` 和 `profile` 两个词，更有利于关键词匹配。
+
+### 2. 可读性和用户体验
+
+- `user-profile-settings` 比 `user_profile_settings` 或 `UserProfileSettings` 更易读。
+- 大写字母在 URL 中容易引起混淆。部分服务器、代理和浏览器对路径大小写敏感，尤其是 Linux 服务器。
+
+### 3. 一致性和兼容性
+
+- 主流前端框架（Next.js、Nuxt、SvelteKit 等）和后端框架都推荐 kebab-case 作为 URL 路径约定。
+- 可以避免在 Windows（大小写不敏感）与 Linux（大小写敏感）之间部署时出现难以排查的 404 或路由问题。
+
+## 补充建议
+
+- **已有链接不要直接改名**：如果旧 URL 已被收录或分享，改名时应配置 301 重定向。
+- **文件名即路由**：Nuxt、Next 等框架的文件路由约定让文件名直接影响 URL，命名时就要按最终路径来考虑。
+- **API 路径同样适用**：后端接口路径也建议统一使用小写加连字符（或团队约定的 snake_case），但前后端必须保持一致，不要混用。

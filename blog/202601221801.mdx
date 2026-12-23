@@ -1,0 +1,46 @@
+---
+title: 'Go带图标构建'
+description: '通过 windres 把图标资源编译成 .syso 文件，让 Go 编译出的 Windows exe 使用自定义图标。'
+keywords: ['Golang']
+---
+
+<Info>发布于 2026-01-22</Info>
+
+Go 编译出的 Windows 可执行文件默认使用系统通用图标。通过 `windres` 把图标资源编译成 `.syso` 文件，`go build` 时会自动把它链接进程序，从而给 exe 换上自定义图标。
+
+## 准备 `.ico` 文件
+
+图标必须是 `.ico` 格式，其他格式（`.png`、`.svg` 等）无法直接使用。可以用在线工具或 ImageMagick 转换，建议同时包含多个尺寸（16×16、32×32、48×48、256×256），以保证在不同 DPI 下都清晰。
+
+## 新建 `main.rc`
+
+在项目根目录创建资源描述文件，路径按实际情况修改：
+
+```rc [main.rc]
+IDI_ICON1 ICON "assets/logo.ico"
+```
+
+## 生成 main.syso
+
+使用 MinGW 提供的 `windres` 编译资源文件：
+
+```sh
+windres -o main.syso main.rc
+```
+
+Windows 下如果没有 `windres`，可以安装 MinGW-w64 或 TDM-GCC，并把其 `bin` 目录加入 `PATH`。
+
+## 正常打包
+
+```sh
+go build
+```
+
+Go 会自动识别当前目录下的 `main.syso` 并链接进可执行文件，无需额外参数。
+
+## 注意事项
+
+- `.syso` 文件必须放在被编译的 main 包目录下，且文件名建议为 `main.syso`。
+- 图标只在 Windows 平台生效，交叉编译到 Linux/macOS 时不会有影响。
+- 修改图标后需要重新生成 `.syso`，并清理旧的构建产物再编译。
+- 如果使用 `go run`，图标不会显示，需要编译成 exe 后才能看到效果。

@@ -1,0 +1,205 @@
+---
+title: '通过 pnpm 安装、管理 Node.js 版本'
+description: 'pnpm 内置 Node.js Runtime 管理功能，无需额外安装 nvm、fnm 即可安装和管理 Node.js 版本。'
+keywords: ['Node', 'pnpm']
+---
+
+<Info>发布于 2025-11-23</Info>
+
+## 背景
+
+`pnpm` 除了提供高效的 JavaScript 包管理能力，还内置了 Node.js Runtime 管理功能，可以直接安装和管理 Node.js 版本，无需额外安装 `nvm`、`fnm` 等版本管理工具。
+
+从 pnpm 11 开始，官方引入了 `pnpm runtime` 命令，用于统一管理 Node.js、Deno 和 Bun 等 Runtime，并逐步取代旧版的 `pnpm env` 命令。
+
+目前推荐使用以下两种方式管理 Node.js：
+
+- **全局管理**：在当前系统中安装并使用指定版本的 Node.js。
+- **项目级管理**：在项目中声明 Node.js 版本，由 pnpm 自动下载、管理和使用对应版本。
+
+## 安装
+
+注意：pnpm 12 已经是原生可执行程序，通过独立安装脚本安装时不依赖 Node.js；通过 npm 安装则需要 Node.js 18 或更高版本。
+
+### 全局安装 Node.js
+
+使用 `pnpm runtime set` 安装指定版本的 Node.js。
+
+安装最新的 LTS 版本：
+
+```sh
+pnpm runtime set node lts -g
+```
+
+安装指定大版本（例如 Node.js 26）：
+
+```sh
+pnpm runtime set node 26 -g
+```
+
+安装最新的稳定版本：
+
+```sh
+pnpm runtime set node latest -g
+```
+
+安装指定的完整版本：
+
+```sh
+pnpm runtime set node 22.14.0 -g
+```
+
+其中：
+
+- `runtime set`：安装指定的 Runtime。
+- `node`：指定安装 Node.js。
+- `lts`、`latest`、`26`、`22.14.0`：指定版本或版本通道。
+- `-g` / `--global`：全局安装。
+
+不添加 `-g` 则表示将 Runtime 添加到当前项目的 `devEngines.runtime` 配置中，而不是简单地切换系统全局 Node.js 版本。
+
+## 管理
+
+### 查看已安装的 Node.js 版本
+
+目前官方仍保留旧版 `pnpm env` 的查询命令：
+
+```sh
+# 查看本地已安装的版本
+pnpm env list
+
+# 查看远程可安装的版本
+pnpm env list --remote
+
+# 查看远程 Node.js 26 系列版本
+pnpm env list --remote 26
+```
+
+注意：`pnpm env` 整个命令已经被标记为 Deprecated，后续建议优先使用 `pnpm runtime` 管理 Runtime。
+
+### 切换 Node.js 版本
+
+全局安装指定版本：
+
+```sh
+pnpm runtime set node 18 -g
+```
+
+安装完成后，可以检查当前 Node.js：
+
+```sh
+node -v
+```
+
+如果系统中存在多个 Node.js 安装来源，例如 nvm、fnm、Volta 或系统包管理器，还需要检查 PATH 的优先级，确保实际执行的是 pnpm 管理的版本。
+
+### 项目级 Node.js 版本管理
+
+对于团队项目，更推荐使用项目级 Runtime 配置。
+
+进入项目根目录，执行：
+
+```sh
+pnpm runtime set node 22
+```
+
+pnpm 会将 Node.js Runtime 声明写入项目根目录的 `package.json`，配置在 `devEngines.runtime` 中。
+
+例如：
+
+```json
+{
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "22",
+      "onFail": "download"
+    }
+  }
+}
+```
+
+配置说明：
+
+- `name`：Runtime 名称，此处为 `node`。
+- `version`：Node.js 版本范围。
+- `onFail`：当前 Runtime 不满足要求时的处理方式，`download` 表示自动下载。
+
+执行：
+
+```sh
+pnpm install
+```
+
+pnpm 会解析指定的版本范围，下载符合要求的 Node.js Runtime，并将解析出的具体版本及校验信息记录在 `pnpm-lock.yaml` 中。
+
+这样团队成员在安装依赖时，可以使用项目声明的 Node.js 版本，避免不同开发环境之间的版本差异。
+
+如果希望使用精确版本，可以将 `version` 设置为完整版本号：
+
+```json
+{
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "22.14.0",
+      "onFail": "download"
+    }
+  }
+}
+```
+
+另外，pnpm 安装 Runtime 后会建议执行：
+
+```sh
+pnpm shim add node
+```
+
+这样在项目目录中直接执行 `node` 命令时，也可以使用项目声明的 Node.js 版本。
+
+## 删除
+
+目前官方 `pnpm runtime` 命令主要提供 Runtime 安装功能，删除和版本列表操作仍可以通过旧版 `pnpm env` 命令完成。
+
+删除指定的全局 Node.js 版本：
+
+```sh
+pnpm env remove --global 16.20.0
+```
+
+也可以同时删除多个版本：
+
+```sh
+pnpm env remove --global 16.20.0 18.16.0
+```
+
+## 注意事项
+
+- **Runtime 管理与系统 Node.js 并非完全等价**：pnpm 管理的 Node.js 与系统中通过其他工具安装的 Node.js 可能同时存在。安装后建议执行 `node -v`、`which node`（Windows 使用 `where.exe node`）检查实际生效的版本。
+- **项目版本优先使用 `devEngines.runtime`**：不要再使用旧版 `.npmrc` 中的 `use-node-version` 配置。pnpm 11 已将旧配置迁移为 `devEngines.runtime`，推荐直接在 `package.json` 中声明。
+- **提交 Lockfile**：项目级 Runtime 解析结果会记录在 `pnpm-lock.yaml` 中，因此建议同时提交 `package.json` 和 `pnpm-lock.yaml`，保证团队及 CI 环境的一致性。
+- **Node.js Runtime 不包含 npm、npx 和 Corepack**：pnpm 11 起，通过 Runtime 安装的 Node.js 不再提取这些附带工具。如果仍然需要 npm，可以单独安装：
+
+  ```sh
+  pnpm add -g npm
+  ```
+
+- **全局 CLI 工具需要注意环境差异**：例如 `@vue/cli`、`typescript` 等全局工具可能依赖特定 Node.js 环境，切换版本后应检查其可用性，必要时重新安装。
+- **版本管理命令的区别**：
+
+  | 命令 | 用途 |
+  | --- | --- |
+  | `pnpm runtime set node 22 -g` | 全局安装 Node.js 22 |
+  | `pnpm runtime set node 22` | 为当前项目声明 Node.js 22 |
+  | `pnpm env list` | 查看已安装版本（旧命令） |
+  | `pnpm env list --remote` | 查看远程可用版本（旧命令） |
+  | `pnpm env remove --global 22.0.0` | 删除全局版本（旧命令） |
+
+## 参考资料
+
+- [pnpm Installation](https://pnpm.io/installation)
+- [pnpm Runtime](https://pnpm.io/cli/runtime)
+- [pnpm env（Deprecated）](https://pnpm.io/cli/env)
+- [pnpm Node.js Settings](https://pnpm.io/settings/cli)
+- [pnpm package.json](https://pnpm.io/package_json)
+- [Migrating from pnpm 11](https://pnpm.io/migration-v11)

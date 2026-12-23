@@ -1,0 +1,60 @@
+---
+title: 'Chrome本地离线AI小模型玩法'
+description: '开启 Chrome 实验功能后，把内置的 Gemini Nano 端侧小模型下载到本地并离线加载使用。'
+keywords: ['Gemini', 'Gemma', 'Chrome']
+---
+
+<Info>发布于 2026-04-22</Info>
+
+Chrome 内置了一套端侧小模型（Gemini Nano）的运行环境。开启相关实验功能后，可以把它下载到本地，通过浏览器内置页面直接加载使用，全程离线，不需要把数据发到云端。
+
+## 前置条件
+
+- Chrome 版本需要足够新（该功能仍处于实验阶段，不同版本的行为可能不同）。
+- 首次使用时需要联网下载模型文件，体积较大。
+- 硬件需要满足一定的内存和存储要求。
+
+## 流程
+
+### 1. 开启实验功能
+
+在地址栏分别访问以下两个地址：
+
+```url
+chrome://flags/#optimization-guide-on-device-model
+```
+
+```url
+chrome://flags/#prompt-api-for-gemini-nano-multimodal-input
+```
+
+两个选项都改为 `Enabled`，然后点击右下角的 **Relaunch** 重启浏览器。
+
+### 2. 确认模型已下载
+
+用文件管理器打开：
+
+```text
+%LOCALAPPDATA%\Google\Chrome\User Data\OptGuideOnDeviceModel
+```
+
+进入后可以看到以版本号命名的文件夹，里面包含 `weights.bin`。复制该文件夹的完整路径，下一步会用到。
+
+如果目录不存在或为空，说明模型尚未下载完成，需要保持联网并等待浏览器在后台完成下载。
+
+### 3. 加载模型
+
+访问：
+
+```url
+chrome://on-device-internals
+```
+
+在 `Model directory` 输入框中粘贴上一步 `weights.bin` 所在的**文件夹路径**，点击 `Load` 载入模型。加载成功后，页面会显示模型状态和版本信息。
+
+## 注意事项
+
+- 该功能属于实验性 API，随时可能调整或移除，不建议用于生产环境。
+- 模型运行在本地，推理速度取决于 CPU/GPU 性能，首次加载会明显偏慢。
+- 模型文件和缓存会占用较多磁盘空间，不需要时可以在 Chrome 设置中清理。
+- 若后续要开发调用，可关注 `window.ai` / Prompt API 的相关文档，但接口仍在变动中。

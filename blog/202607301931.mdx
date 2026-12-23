@@ -1,0 +1,77 @@
+---
+title: '在Nuxt项目中增加对useRoute().meta的TS类型限制'
+description: '通过扩展 PageMeta 接口，让 definePageMeta 和 route.meta 同时获得 TS 类型提示。'
+keywords: ['Nuxt', 'TS']
+---
+
+<Info>发布于 2026-07-30</Info>
+
+## 背景
+
+在 `Nuxt` 项目中，`definePageMeta` 可以给页面附加自定义元信息，供布局、中间件或子组件读取。但 `useRoute().meta` 的默认类型是 `unknown`，取值时需要手动断言，既啰嗦又容易写错键名。
+
+通过扩展 `PageMeta` 接口，可以让 `definePageMeta` 和 `route.meta` 同时获得类型提示，把运行时才暴露的问题提前到编辑器里。
+
+## 具体实现
+
+用一个「通过 `definePageMeta` 向 `useRoute().meta` 传值」的跨组件场景作为例子：
+
+1. 新建类型文件，扩展 `PageMeta` 接口；
+2. 在 `Nuxt` 的 `definePageMeta` 中使用，新增的字段即可生效。
+
+<CodeGroup>
+
+```ts src/types/route.d.ts
+declare module '#app' {
+  interface PageMeta {
+    // 扩展类型
+    bgImg?: string
+  }
+}
+```
+
+```vue src/pages/index.vue
+<template>
+  <PageContent />
+</template>
+
+<script setup>
+  definePageMeta({
+    // 传入额外 meta 键时，能够自动推断类型
+    bgImg: '/img/bg.png',
+  })
+</script>
+```
+
+```vue src/components/PageContent.vue
+<script setup>
+  const route = useRoute()
+  // 读取父页面 meta 时可以直接获得类型推断
+  console.log(route.meta.bgImg)
+</script>
+```
+
+</CodeGroup>
+
+## 要点说明
+
+- **扩展 `#app` 模块**：Nuxt 的 `PageMeta` 接口声明在 `#app` 模块中，通过 `declare module '#app'` 做声明合并，而不是新建一个同名接口。
+- **`.d.ts` 文件的位置**：放在 `types/` 等被 `tsconfig.json` 包含的目录下即可，Nuxt 会自动加载项目内的类型声明。
+- **字段建议设为可选**：`bgImg?: string`，因为并非所有页面都会传入该字段，设为必填会导致其他页面类型报错。
+- **重启 TS Server**：修改声明文件后如果编辑器没有立即生效，可以在 VSCode 中执行 `TypeScript: Restart TS Server`。
+
+## 补充
+
+如果需要区分「必传」和「可选」的 meta，可以为不同的键定义更精确的类型，例如：
+
+```ts
+declare module '#app' {
+  interface PageMeta {
+    bgImg?: string
+    /** 需要登录才能访问 */
+    requiresAuth?: boolean
+  }
+}
+```
+
+这样在中间件中读取 `to.meta.requiresAuth` 时，也能得到 `boolean | undefined` 而不是 `unknown`。

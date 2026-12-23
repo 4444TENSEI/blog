@@ -1,0 +1,54 @@
+---
+title: 'Flutter项目快速重命名'
+description: '新建 Flutter 项目后，用 rename 工具一次性修改各平台的应用显示名称和包名。'
+keywords: ['Config']
+---
+
+<Info>发布于 2025-12-25</Info>
+
+新建 Flutter 项目后，默认的应用名是项目名（例如 `my_app`），而应用商店里展示的名称往往需要是中文或更友好的英文。手动改 Android、iOS、macOS 等多个平台的配置文件既繁琐又容易漏改，用 `rename` 工具可以一次性处理。
+
+## 安装
+
+全局安装 `rename`：
+
+```sh
+flutter pub global activate rename
+```
+
+## 查看帮助
+
+```sh
+flutter pub global run rename help
+```
+
+`rename` 提供两个子命令：
+
+- `setAppName`：修改应用显示名称；
+- `setBundleId`：修改包名 / Bundle Identifier。
+
+## 修改应用名称
+
+```sh
+flutter pub global run rename setAppName --targets ios,android,macos,linux,web,windows --value "New App Name"
+```
+
+`--targets` 用于指定需要修改的平台，按项目实际支持的平台填写即可。只需要改 Android 和 iOS 时：
+
+```sh
+flutter pub global run rename setAppName --targets android,ios --value "我的应用"
+```
+
+## 修改包名
+
+包名一般只在项目初期修改，上架后就不要再动了：
+
+```sh
+flutter pub global run rename setBundleId --targets android,ios --value com.example.myapp
+```
+
+## 注意事项
+
+- 修改后建议执行一次 `flutter clean`，再重新构建，避免旧配置残留。
+- 应用名称是各平台独立配置的，`rename` 只改显示名，不会修改 Dart 包名或项目目录名。
+- 如果项目使用了原生插件或自定义的 `AndroidManifest.xml`、`Info.plist`，修改后要检查是否有硬编码的名称。

@@ -1,0 +1,103 @@
+---
+title: 'Flutter项目快速换图标'
+description: '用 flutter_launcher_icons 以一张源图批量生成 Android、iOS、Web 和桌面端所需尺寸的图标。'
+keywords: ['Icon', 'Config']
+---
+
+<Info>发布于 2025-12-24</Info>
+
+Flutter 项目的应用图标需要分别配置到 Android、iOS、Web、Windows、macOS 等多个平台，手动替换既繁琐又容易漏。`flutter_launcher_icons` 可以用一张源图批量生成各平台所需尺寸的图标。
+
+## 安装依赖
+
+```sh
+flutter pub add --dev flutter_launcher_icons
+```
+
+## 生成配置文件
+
+```sh
+dart run flutter_launcher_icons:generate
+```
+
+该命令会在项目根目录创建 `flutter_launcher_icons.yaml`。
+
+## 修改配置
+
+编辑 `flutter_launcher_icons.yaml`，删掉不需要的平台配置。如果使用这个独立配置文件，就不必再在 `pubspec.yaml` 中重复添加配置项，直接运行替换即可。
+
+```yaml [flutter_launcher_icons.yaml]
+# flutter pub run flutter_launcher_icons
+flutter_launcher_icons:
+  image_path: 'assets/icon/icon.png'
+
+  android: 'launcher_icon'
+  # image_path_android: "assets/icon/icon.png"
+  min_sdk_android: 21 # android min sdk min:16, default 21
+  # adaptive_icon_background: "assets/icon/background.png"
+  # adaptive_icon_foreground: "assets/icon/foreground.png"
+  # adaptive_icon_foreground_inset: 16
+  # adaptive_icon_monochrome: "assets/icon/monochrome.png"
+
+  ios: true
+  # image_path_ios: "assets/icon/icon.png"
+  remove_alpha_ios: true
+  # image_path_ios_dark_transparent: "assets/icon/icon_dark.png"
+  # image_path_ios_tinted_grayscale: "assets/icon/icon_tinted.png"
+  # desaturate_tinted_to_grayscale_ios: true
+  # background_color_ios: "#ffffff"
+
+  web:
+    generate: true
+    image_path: 'path/to/image.png'
+    background_color: '#hexcode'
+    theme_color: '#hexcode'
+
+  windows:
+    generate: true
+    image_path: 'path/to/image.png'
+    icon_size: 48 # min:48, max:256, default: 48
+
+  macos:
+    generate: true
+    image_path: 'path/to/image.png'
+```
+
+如果跳过上一步、直接在 `pubspec.yaml` 中配置，写法如下。注意 `flutter_launcher_icons` 与 `dev_dependencies` 是同级配置：
+
+```yaml [pubspec.yaml]
+dev_dependencies:
+  flutter_launcher_icons: '^0.14.4'
+
+flutter_launcher_icons:
+  android: 'launcher_icon'
+  ios: true
+  image_path: 'assets/icon/icon.png'
+  min_sdk_android: 21
+  web:
+    generate: true
+    image_path: 'path/to/image.png'
+    background_color: '#hexcode'
+    theme_color: '#hexcode'
+  windows:
+    generate: true
+    image_path: 'path/to/image.png'
+    icon_size: 48
+  macos:
+    generate: true
+    image_path: 'path/to/image.png'
+```
+
+## 运行替换
+
+```sh
+dart run flutter_launcher_icons
+```
+
+## 注意事项
+
+- **源图尺寸**：建议使用 1024×1024 的 PNG，正方形、无透明边距，生成的各平台图标才清晰。
+- **iOS 不允许透明通道**：`remove_alpha_ios: true` 会自动去除 alpha，否则上架时可能被拒。
+- **Android 自适应图标**：如果使用 `adaptive_icon_*`，背景和前景需要分开提供，前景图四周要留出安全边距。
+- **Web 与桌面端**：`web`、`windows`、`macos` 的 `image_path` 要改成实际路径，示例中的 `path/to/image.png` 只是占位。
+- **换图标后清理构建**：如果图标没有立即更新，执行 `flutter clean` 后重新构建。

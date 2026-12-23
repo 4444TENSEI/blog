@@ -1,0 +1,52 @@
+---
+title: 'CSS笔记：使用滤镜方式降低背景图片颜色'
+description: '用 Tailwind 的 bg-blend-multiply 让背景色与背景图正片叠底，压暗亮图以提升文字对比度。'
+keywords: ['Tailwind']
+---
+
+<Info>发布于 2026-02-05</Info>
+
+## 场景
+
+在背景图上叠加文字时，如果图片本身比较亮，文字很容易看不清。常见做法是盖一层半透明黑色遮罩，或者直接把图片调暗。
+
+用 `bg-blend-multiply` 可以在同一条 `background` 声明里完成这件事：让背景色与背景图做正片叠底混合，相当于给图片「染」上一层颜色。
+
+参考文档：[Tailwind CSS - 背景混合模式](https://tailwindcss.com/docs/background-blend-mode#basic-example)
+
+## 示例
+
+```vue [demo.vue]
+<div
+  :class="['bg-cover bg-center bg-black/60 bg-blend-multiply']"
+  :style="{ backgroundImage: `url(/xxx.png)` }"
+>
+</div>
+```
+
+这里的三个关键类：
+
+- `bg-black/60`：设置背景色为 60% 不透明度的黑色；
+- `bg-blend-multiply`：让背景色与背景图以正片叠底方式混合；
+- `bg-cover bg-center`：控制背景图的缩放和位置。
+
+## 不同混合模式的效果
+
+| 模式                          | 效果                               |
+| ----------------------------- | ---------------------------------- |
+| `bg-blend-multiply`           | 变暗，适合压暗亮图、提升文字对比度 |
+| `bg-blend-screen`             | 变亮，适合暗色图上叠加亮色         |
+| `bg-blend-overlay`            | 增强对比，效果更强烈               |
+| `bg-blend-darken` / `lighten` | 只保留更暗/更亮的部分              |
+
+## 与遮罩层的区别
+
+- **`bg-blend-multiply`**：颜色参与混合，图片的明暗细节仍然保留，只是整体变暗，效果更自然。
+- **伪元素遮罩**（`absolute inset-0 bg-black/60`）：实现简单、兼容性最好，但会多一个 DOM 层级，且需要处理 `z-index`。
+
+## 注意事项
+
+- `background-blend-mode` 只作用于**同一个元素的背景层之间**。如果图片是通过 `<img>` 标签渲染的，需要用 `mix-blend-mode` 或遮罩层。
+- 混合模式在不同浏览器中的色彩计算可能略有差异，重要页面建议实际截图确认。
+- 如果背景色和图片都需要动态切换，注意 Tailwind 的类名需要以完整字符串出现，避免被 JIT 裁剪。
+- 无障碍方面，正文文字与背景的对比度建议达到 WCAG AA 标准（4.5:1），仅靠视觉判断并不可靠。

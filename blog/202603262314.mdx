@@ -1,0 +1,67 @@
+---
+title: '浏览器原生API：beforeunload事件玩法'
+description: '用 beforeunload 事件在刷新或关闭标签页前弹出浏览器原生确认框，避免用户丢失未保存的内容。'
+keywords: ['Frontend', 'Best Practice']
+---
+
+<Info>发布于 2026-03-26</Info>
+
+## 使用场景
+
+用户在表单里填了一半内容，或者页面上有尚未保存的编辑状态时，如果直接刷新或关闭标签页，数据就会丢失。`beforeunload` 事件可以在此时触发浏览器的原生确认弹窗，给用户一次反悔的机会。
+
+需要注意的是，出于安全和体验考虑，浏览器不允许自定义弹窗文案，只能显示统一的提示语。
+
+## 相关文档
+
+[MDN - beforeunload 事件（含示例）](https://developer.mozilla.org/zh-CN/docs/Web/API/Window/beforeunload_event#%E7%A4%BA%E4%BE%8B)
+
+## 示例（VueUse）
+
+在需要监听的页面中添加：
+
+```ts [demo.ts]
+import { useEventListener } from '@vueuse/core'
+
+// 监听标签页刷新与关闭
+useEventListener('beforeunload', event => {
+  // 阻止默认行为，触发浏览器自带的确认提示
+  event.preventDefault()
+  // Chrome 要求同时设置 returnValue，否则不会弹出提示
+  event.returnValue = ''
+})
+```
+
+如果不想引入 VueUse，用原生写法也可以：
+
+```ts [demo.ts]
+const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onMounted(() => window.addEventListener('beforeunload', handleBeforeUnload))
+onUnmounted(() => window.removeEventListener('beforeunload', handleBeforeUnload))
+```
+
+## 只在有未保存内容时提示
+
+无条件监听会在用户什么都没改的情况下也弹窗，体验很差。实际项目中应配合一个「脏状态」判断：
+
+```ts [demo.ts]
+const isDirty = ref(false)
+
+useEventListener('beforeunload', event => {
+  if (!isDirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+})
+```
+
+## 注意事项
+
+- **不能自定义文案**：弹窗内容由浏览器决定，传入字符串也只会被忽略。
+- **必须是用户交互后才会生效**：页面加载后用户没有进行任何操作时，部分浏览器不会显示提示。
+- **不要滥用**：只有确实存在数据丢失风险时才启用，否则会干扰正常的刷新和导航。
+- **SPA 路由切换不会触发**：`beforeunload` 只处理页面级卸载。Vue Router / Nuxt 的站内跳转需要用 `onBeforeRouteLeave` 等路由守卫来处理。
+- **移动端支持不一致**：部分移动浏览器对该事件的处理与桌面端不同，不能完全依赖它来保护数据。

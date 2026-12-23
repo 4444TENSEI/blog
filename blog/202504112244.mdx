@@ -1,0 +1,89 @@
+---
+title: '解决Nuxt、better-sqlite3安装报错问题'
+description: '在 Nuxt 项目中使用 @nuxt/content 时，启动开发服务器报错找不到 better-sqlite3 的二进制绑定文件。'
+keywords: ['Nuxt']
+---
+
+<Info>发布于 2025-04-11</Info>
+
+## 问题现象
+
+在 Nuxt 项目中使用 `@nuxt/content` 时，启动开发服务器直接报错，提示找不到 `better-sqlite3` 的二进制绑定文件：
+
+```text
+ ERROR  Cannot start nuxt:  Could not locate the bindings file. Tried:
+ → D:\project\Demo-Nuxt\node_modules\.pnpm\better-sqlite3@12.4.1\node_modules\better-sqlite3\build\better_sqlite3.node
+ → ...（略）
+    at bindings (node_modules\.pnpm\bindings@1.5.0\node_modules\bindings\bindings.js:126:9)
+    at new Database (node_modules\.pnpm\better-sqlite3@12.4.1\node_modules\better-sqlite3\lib\database.js:48:64)
+    at getDB (.../db0/dist/connectors/better-sqlite3.mjs:20:11)
+    at Object.exec (.../db0/dist/connectors/better-sqlite3.mjs:27:20)
+    at getLocalDatabase (.../@nuxt+content/dist/module.mjs:35)
+```
+
+## 原因
+
+`better-sqlite3` 是原生模块，安装时需要执行编译脚本生成 `.node` 文件。而 pnpm 从 v10 开始默认**不执行依赖的构建脚本**，除非该依赖被显式列入 `onlyBuiltDependencies`。
+
+于是 `node_modules` 里只有 JS 代码，没有编译好的二进制文件，运行时自然找不到 bindings。
+
+相关 issue：[nuxt/content#3097](https://github.com/nuxt/content/issues/3097)
+
+## 解决方案 1
+
+运行下面的命令，按提示选择需要构建的依赖：
+
+```sh
+pnpm approve-builds
+```
+
+该命令会把选中的依赖加入 `package.json` 的 `onlyBuiltDependencies`。也可以手动添加：
+
+```json package.json
+{
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@parcel/watcher",
+      "@sentry/cli",
+      "better-sqlite3",
+      "esbuild",
+      "sharp"
+    ]
+  }
+}
+```
+
+注：如果后续依然报错，可以删掉 `node_modules` 后重新安装：
+
+```sh
+pnpm i --no-cache
+```
+
+## 解决方案 2
+
+在 `pnpm-workspace.yaml` 中声明需要构建的依赖：
+
+```yaml pnpm-workspace.yaml
+onlyBuiltDependencies:
+  - better-sqlite3
+```
+
+然后重新构建该依赖：
+
+```sh
+pnpm rebuild better-sqlite3
+```
+
+## 两种方案的区别
+
+| 方案                  | 配置位置       | 适用场景                      |
+| --------------------- | -------------- | ----------------------------- |
+| `pnpm approve-builds` | `package.json` | 单个项目，改动会随仓库提交    |
+| `pnpm-workspace.yaml` | 工作区根目录   | monorepo 或多包项目，统一管理 |
+
+## 注意事项
+
+- **需要编译环境**：`better-sqlite3` 在部分平台上需要 Python 和 C++ 编译工具链。Windows 下可以安装 Visual Studio Build Tools，或使用 `windows-build-tools`。
+- **Node 版本匹配**：原生模块与 Node 的 ABI 版本绑定，切换 Node 大版本后需要重新执行 `pnpm rebuild`。
+- **CI 环境**：在 CI 中同样需要确保构建脚本被允许执行，否则会出现相同的报错。
+- **pnpm 版本差异**：pnpm v10 之前默认允许构建脚本，升级后突然报错通常就是这个原因。

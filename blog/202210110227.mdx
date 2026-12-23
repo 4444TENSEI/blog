@@ -1,0 +1,85 @@
+---
+title: '前端流式加载大量接口JSON数据'
+description: '某接口返回约 8.9 MB 的 JSON，前端整体渲染耗时约 10 秒且白屏卡死，本文记录流式加载的解决办法。'
+keywords: ['Stream', 'JSON']
+---
+
+<Info>发布于 2022-10-11</Info>
+
+## 前情
+
+某个接口返回了约 8.9 MB 的 JSON 数据，前端在拿到完整响应后一次性渲染，DOM 花了 10 秒左右才显示完整内容，加载过程中一直是白屏，页面还会短暂卡死，体验极差。
+
+问题的根源不在于数据量本身，而在于「等全部下载完 → 一次性解析 → 一次性渲染」这种串行模式：主线程被长时间占用，用户在这期间得不到任何反馈。
+
+## 解决思路
+
+请求成功后，通过 `response.body` 获取可读流（`ReadableStream`），一边下载一边解析、一边渲染，让用户尽快看到第一批数据。
+
+这里的关键是 `TextDecoder` 的 `{ stream: true }` 选项：一个中文字符可能被拆在两个 chunk 之间，开启流式解码可以把不完整的字节缓存到下一次解码，避免出现乱码。
+
+## 示例
+
+```html demo.html
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>流式加载JSON接口数据</title>
+  </head>
+  <body>
+    <pre id="data-list"></pre>
+
+    <script>
+      const apiUrl = '修改此处为接口URL地址'
+      let isReading = false
+
+      fetch(apiUrl)
+        .then(response => response.body && response.body.getReader())
+        .then(reader => {
+          const decoder = new TextDecoder('utf-8')
+          let chunks = ''
+
+          function read() {
+            if (!isReading) return
+            reader
+              .read()
+              .then(({ done, value }) => {
+                if (done) {
+                  isReading = false
+                  alert('数据流式展示完毕！')
+                  return
+                }
+                chunks += decoder.decode(value, { stream: true })
+                const lines = chunks.split('\n')
+                chunks = lines.pop()
+                document.getElementById('data-list').textContent += lines.join('\n') + '\n'
+                read()
+              })
+              .catch(console.error)
+          }
+
+          isReading = true
+          read()
+        })
+        .catch(console.error)
+    </script>
+  </body>
+</html>
+```
+
+## 实现要点
+
+1. **按行切分**：`chunks.split('\n')` 后把最后一段留在缓冲区，因为最后一行可能还没接收完整，直接渲染会出现半行数据。
+2. **逐块追加**：每读到一段就更新 DOM，用户能立刻看到进度，而不是盯着白屏。
+3. **`isReading` 开关**：用于中断读取，页面卸载或用户取消时可以提前结束。
+4. **`textContent` 而非 `innerHTML`**：避免数据中的 HTML 被解析，既安全又更快。
+
+## 局限与改进
+
+- **示例按行处理的是 NDJSON**：即每行一个独立 JSON 对象。如果接口返回的是标准 JSON 数组，需要额外解析括号和逗号，或者让后端改为流式输出。
+- **频繁更新 DOM 仍有开销**：可以合并多个 chunk 后再渲染，例如用 `requestAnimationFrame` 或定时器批量刷新。
+- **错误处理**：`reader.read()` 失败时应给出明确提示，并清理已渲染的内容。
+- **真正的虚拟列表**：如果最终要渲染上万条记录，流式加载只能缓解首屏压力，仍需配合虚拟滚动（如 `vue-virtual-scroller`）控制 DOM 数量。
+- **服务端配合**：流式传输需要服务端不缓冲响应（如关闭 Nginx 的 `proxy_buffering`），否则前端仍会等到全部数据就绪。

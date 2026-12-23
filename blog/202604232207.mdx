@@ -1,0 +1,97 @@
+---
+title: '记一次Java项目逆向过程'
+description: '记录一次 Java 项目的逆向分析过程，以及相关工具的使用方式。'
+keywords: ['Reverse', 'Java', 'Recaf', 'JD-GUI', '010 Editor']
+---
+
+<Info>发布于 2026-04-23</Info>
+
+> 本文记录一次 Java 项目的逆向分析过程，以及相关工具的使用方式。仅用于学习与自身拥有授权的软件，请勿用于规避他人产品的授权机制。
+
+## 工具
+
+1. [JD-GUI](https://java-decompiler.github.io/)：轻量的 Java/.class 源码还原查看工具，不具备编辑功能，适合快速浏览。
+2. [Recaf](https://github.com/Col-E/Recaf)：源码还原、源码编辑（Java + 汇编）、导出（完整项目或单个 `.class` 文件）。
+3. [010 Editor](https://www.sweetscape.com/download/010editor/)：底层字节码编辑。
+
+<Check>
+后补：`Recaf` 的搜索功能更强大，可以一步到位直接搜接口关键词，跳过下方的「分析源码」步骤。
+</Check>
+
+## 分析源码 + 定位目标
+
+在 `JD-GUI` 中搜索时，搜索结果不包含 jar 包内 `lib` 目录下的内容，无法直接根据前端请求的接口路径作为关键词搜索。于是转为人工分析：
+
+1. 把 jar 包拖进 `JD-GUI`，从 `BOOT-INF/classes` 目录切入，查找包名中含 **tolgee** 关键词的包。
+2. 找到 **io.tolgee**，展开 **component**、**configuration** 等包，查找名称与 **Security**、**License** 相关的 `.class` 文件。
+3. 定位到符合条件的 `WebSecurityConfig.class`，进一步分析接口实现逻辑。
+4. 通过分析方法引用关系，最终定位到核心校验逻辑位于：
+   - `ee-app.jar/io.tolgee/ee/service/eeSubscription/EeSubscriptionServiceImpl.class`
+   - `ee-app.jar/io.tolgee/ee/model/EeSubscription.class`
+
+   ![image-01](https://unmei.fun/img/blog/202604232207/01.png)
+
+   ![image-02](https://unmei.fun/img/blog/202604232207/02.png)
+
+## 修改源数据
+
+### 一般方式
+
+<Check>
+**导出时如果项目较大，可能导致内存溢出**，所以最好在**启动 Recaf 时**就额外分配内存：
+
+```
+java -Xmx4G -jar recaf-4x-alpha-win-86-x64.jar
+```
+
+</Check>
+
+1. 打开 `Recaf`，定位到目标 `.class`，可以直接以 Java 代码编辑；更推荐的做法是在左侧文件目录中右键文件，选择 `Edit` → `Edit class in assembler` 进入汇编模式。
+2. 修改内部的核心判断方法，编辑（伪造）数据。
+
+   ![image-03](https://unmei.fun/img/blog/202604232207/03.png)
+
+<Warning>
+**关于 `Recaf` 的 `Assembler` 模式：**
+在普通源码视图中操作代码时，右上角经常出现难以理解的红色报错。遇到这种情况，切换到 `Assembler`（汇编）模式编辑通常更可靠。
+</Warning>
+
+### 导出与替换
+
+#### 完整导出 .jar
+
+1. 左上角 `File` → `Export application`，导出完整项目为 `.jar` 文件。
+2. 直接运行新的 `.jar` 文件。
+
+#### 仅导出 .class
+
+1. 右键源码区域，导出为独立的 `.class` 文件。
+2. 以压缩包方式打开原项目 `.jar`，定位到核心逻辑对应的 `.class` 文件。
+3. 把编辑好的 `.class` 拖入，覆盖目标文件。
+
+### 野蛮方式
+
+适合只改少量字节、不想处理整个项目的场景：
+
+1. 在 `Recaf` 中找到核心逻辑所在的文件。
+2. 打开 010 Editor，载入目标 `.class` 文件。
+3. 右上角 `模板` → `模板储存库`，安装 `CLASSAdv.bt` 模板。
+4. 在底部面板按 F5 应用模板。
+5. 底部模板工具中会列出解析到的 `.class` 文件中的 **methods**（方法）。
+
+   ![image-04](https://unmei.fun/img/blog/202604232207/04.png)
+
+6. 展开目标方法的 `methods` → `attributes`，点击 `code` 定位到对应的字节码（红色背景区域）。
+
+   ![image-05](https://unmei.fun/img/blog/202604232207/05.png)
+
+7. 把要修改成的 Java 代码交给 AI 转成字节码，替换到红色背景区。
+8. **注意**：如果编辑后的字节码长度发生变化，需要相应计算并修改 `code_length` 和 `attribute_length`。如果嫌麻烦，可以填充 `00` 保持原有长度，但运行时容易报错。
+9. 保存 `.class` 文件，以压缩包方式拖回源 jar 覆盖。
+
+## 总结
+
+- **先定位、再修改**：逆向的难点通常不在改字节码，而在于找到真正生效的那段逻辑。从入口类、配置类顺藤摸瓜，比盲目搜索关键词更有效。
+- **优先用汇编模式**：反编译出来的源码往往无法直接回编译，`Assembler` 模式修改的是真实字节码，成功率更高。
+- **保留原始文件**：每次修改前备份原 jar，改错时可以快速回退。
+- **注意校验**：部分项目会对 jar 做完整性校验或签名，修改后可能无法启动，需要一并处理。

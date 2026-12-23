@@ -1,0 +1,372 @@
+---
+title: '实用pb_hooks模板'
+description: 'PocketBase 的 pb_hooks 目录可用 JavaScript/TypeScript 扩展后端，本文整理几个常用钩子模板。'
+keywords: ['Pocketbase', 'pb_hooks']
+---
+
+<Info>发布于 2025-11-04</Info>
+
+## 说明
+
+PocketBase 的 `pb_hooks` 目录允许用 JavaScript/TypeScript 扩展后端能力，无需另外部署服务。本文整理几个常用的钩子模板，可以直接复制到项目中修改使用。
+
+约定：所有密钥都通过环境变量传入，并用 `trim()` 去掉 Ubuntu 环境下可能存在的换行符；所有对外接口都应加上鉴权。
+
+## 创建自定义 Payload 的 JWT
+
+适用于「用 PocketBase 的 users 表登录，但需要额外签发一个带角色信息的 token」的场景。
+
+```ts [demo.pb.ts]
+/// <reference path="../pb_data/types.d.ts" />
+
+routerAdd(
+  'GET',
+  '/api/customAuth',
+  e => {
+    // 常规读取请求 url 中的参数
+    // let name = e.request?.pathValue("name");
+
+    // 读取环境变量密钥，用 trim 避免 ubuntu 下额外的换行符
+    const JWT_SIGNING_KEY = $os.getenv('SECRET_PB_ROLE_JWT').trim()
+
+    if (!JWT_SIGNING_KEY) {
+      return e.json(500, {
+        code: 500,
+        message: '服务端未配置自定义认证密钥',
+      })
+    }
+    if (JWT_SIGNING_KEY.length !== 32) {
+      return e.json(500, {
+        code: 500,
+        message: '服务端自定义认证密钥配置错误，长度必须是32字节',
+      })
+    }
+
+    // 如果前端在请求头 Authorization 中传递 token，此处会返回用户完整数据
+    let userInfo = e.auth
+
+    // 初始化日期对象
+    const date = new Date()
+    // 当前服务器时间（时间戳格式）
+    const curTimestamp = date.getTime()
+    // 当前服务器时间（ISO8601 格式）
+    const curTime = date.toISOString()
+
+    // JWT 有效期（单位：秒）
+    const JWT_SEC_DURATION = 604800
+    // 计算 JWT 过期时间（ISO8601 格式）
+    const jwtExpireTime = new Date(curTimestamp + JWT_SEC_DURATION * 1000).toISOString()
+
+    // JWT 自定义载荷
+    const JWT_PAYLOAD = {
+      id: userInfo?.get('id'),
+      role: userInfo?.get('role'),
+    }
+
+    // 生成自定义 JWT
+    const roleJwt = $security.createJWT(JWT_PAYLOAD, JWT_SIGNING_KEY, JWT_SEC_DURATION)
+
+    return e.json(200, {
+      code: 200,
+      message: '获取权限JWT成功',
+      data: {
+        // userInfo,
+        token: roleJwt,
+        expireTime: jwtExpireTime,
+      },
+      curTime: curTime,
+    })
+  },
+  // 需要在请求头携带 users 表 token 才允许访问
+  $apis.requireAuth('users'),
+)
+```
+
+**要点**：
+
+- 载荷中只放必要字段（如 `id`、`role`），不要把完整用户信息写进 JWT，token 是明文可解码的。
+- 密钥长度要求 32 字节，是为了满足 HMAC-SHA256 的推荐长度。
+- `expireTime` 返回给前端，便于在过期前主动刷新。
+
+## AES 加密
+
+提供一个字符串加解密的接口，适合在数据库里存储敏感字段。
+
+```ts [demo.pb.ts]
+/// <reference path="../pb_data/types.d.ts" />
+
+// 路由-字符串加密/解密
+routerAdd(
+  'POST',
+  '/api/crypto',
+  e => {
+    // 读取环境变量密钥，用 trim 避免 ubuntu 下额外的换行符
+    const SECRET_AES = $os.getenv('SECRET_AES_KEY').trim()
+
+    if (!SECRET_AES) {
+      return e.json(500, {
+        code: 500,
+        message: '服务端未配置自定义认证密钥',
+      })
+    }
+    if (SECRET_AES.length !== 32) {
+      return e.json(500, {
+        code: 500,
+        message: '服务端密钥配置错误，长度必须是32字节',
+      })
+    }
+
+    // 请求体读取示例（无自动类型校验）
+    // const reqBody = e.requestInfo().body;
+
+    // 请求体读取示例（自动类型校验）
+    let reqBody = new DynamicModel({
+      type: '',
+      data: '',
+    })
+    e.bindBody(reqBody)
+
+    // 加密字符串数据
+    if (reqBody.type === 'encrypt') {
+      try {
+        const ciphertext = $security.encrypt(reqBody.data, SECRET_AES)
+        return e.json(200, {
+          code: 200,
+          message: '操作成功',
+          result: ciphertext,
+        })
+      } catch (err) {
+        return e.json(500, {
+          code: 500,
+          message: `服务端错误: ${err.message}`,
+        })
+      }
+    }
+
+    // 解密字符串数据
+    if (reqBody.type === 'decrypt') {
+      try {
+        const payloadStr = $security.decrypt(reqBody.data, SECRET_AES)
+        return e.json(200, {
+          code: 200,
+          message: '操作成功',
+          result: payloadStr,
+        })
+      } catch (err) {
+        return e.json(500, {
+          code: 500,
+          message: `服务端错误: ${err.message}`,
+        })
+      }
+    }
+
+    return e.json(400, {
+      code: 400,
+      message: '操作类型错误',
+    })
+  },
+  // 需要在请求头携带 users 表 token 才允许访问
+  // $apis.requireAuth("users")
+)
+```
+
+**注意**：这个接口可以解密任意数据，一旦开放就必须加鉴权，示例中鉴权被注释掉了，正式使用前记得放开。
+
+## SMTP 自定义邮件
+
+```ts [demo.pb.ts]
+/// <reference path="../pb_data/types.d.ts" />
+
+routerAdd(
+  'GET',
+  '/api/mail',
+  e => {
+    if (!$app.settings().smtp.enabled) {
+      return e.json(400, {
+        code: 400,
+        message: '未开启邮件功能',
+      })
+    }
+
+    /** 从查询参数读取收件人邮箱 */
+    const recipients = e.request?.url?.query().get('recipients')
+
+    if (!recipients) {
+      return e.json(400, {
+        code: 400,
+        message: '未填写邮箱列表',
+      })
+    }
+
+    const mailConfig = new MailerMessage({
+      from: {
+        address: e.app.settings().meta.senderAddress,
+        name: e.app.settings().meta.senderName,
+      },
+      to: [{ address: recipients }],
+      subject: 'YOUR_SUBJECT...',
+      html: 'YOUR_HTML_BODY...',
+      // bcc、cc 和自定义头也支持
+    })
+
+    e.app.newMailClient().send(mailConfig)
+
+    return e.json(200, {
+      code: 200,
+      message: '发送邮件成功',
+    })
+  },
+  // 需要在请求头携带 users 表 token 才允许访问
+  $apis.requireAuth('users'),
+)
+```
+
+## 规则触发邮件通知
+
+在记录创建时自动发信，例如「有新留言待审核」。
+
+```ts [demo.pb.ts]
+/// <reference path="../pb_data/types.d.ts" />
+
+onRecordCreate(e => {
+  const recipients = 'sos@unmei.fun'
+  const userId = e.record?.get('sender')
+  const userLocation = e.record?.get('location')
+  const userMsgContent = e.record?.get('msgContent')
+
+  if (e.record?.tableName() === 'msgBoard') {
+    const mailConfig = new MailerMessage({
+      from: {
+        address: e.app.settings().meta.senderAddress,
+        name: e.app.settings().meta.senderName,
+      },
+      to: [{ address: recipients }],
+      subject: '新的待审核留言',
+      html: `
+        <p>用户${userId}（${userLocation}）提交了一条新留言：</p>
+        <p>${userMsgContent}</p>
+      `,
+    })
+
+    e.app.newMailClient().send(mailConfig)
+  }
+
+  // 继续执行后续钩子
+  e.next()
+})
+```
+
+**安全提示**：`html` 中直接拼接用户输入存在 XSS 风险（邮件客户端中同样可能被利用），建议先对内容做 HTML 转义。
+
+## IP 日志
+
+记录访问者的 IP、解析出的地理位置，并返回累计访问量。
+
+```ts [demo.pb.ts]
+/// <reference path="../pb_data/types.d.ts" />
+
+routerAdd('GET', '/api/visit', e => {
+  // --- IP 转地名请求部分
+  let location = ''
+
+  const getIPReq = {
+    url: 'https://ip.unmei.fun/api/region',
+    method: 'POST',
+    // 请求体 json 示例：JSON.stringify({"test": 123})
+    // 请求体表单示例：new FormData()
+    body: JSON.stringify([e.realIP()]),
+    // 测试解析 IP 地址请求
+    // body: JSON.stringify(["121.34.33.120"]),
+    headers: {
+      Authorization: '4444',
+      'content-type': 'application/json',
+    },
+    // 超时时间（单位：秒）
+    timeout: 120,
+  }
+
+  // 发出请求给 IP 地址解析接口，可能抛出超时或网络连接错误
+  try {
+    const locationReq = $http.send(getIPReq)
+    // 取出第一个数据体结构
+    const locationRes = locationReq.json.data[0].region
+    if (locationRes) {
+      location = `${locationRes.country}${locationRes.province}${locationRes.city}`
+    } else {
+      console.log('无法解析地名')
+    }
+  } catch (err) {
+    console.log('IP 解析失败: ' + err)
+  }
+  // --- IP 转地名请求部分
+
+  // 1. 获取请求信息
+  const data = new DynamicModel({
+    ip: e.realIP(),
+    location: location,
+    url: e.request?.url?.path || '',
+    uid: e.auth?.id || '',
+    fringerPrint: e.request?.header.get('X-Fingerprint') || '',
+    created: new DateTime(),
+  })
+
+  const table = $app.db()
+
+  // 2. 创建一条新记录并保存到 logs 表
+  try {
+    table
+      .newQuery(
+        'INSERT INTO logs (ip, location, url, uid, fringerPrint, created) VALUES ({:ip}, {:location}, {:url}, {:uid}, {:fringerPrint}, {:created})',
+      )
+      .bind(data)
+      .execute()
+  } catch (error) {
+    console.log('Failed to create visit record: ' + error)
+    // 即使记录创建失败，仍然尝试返回总数
+  }
+
+  // 3. 查询 logs 表中的总记录数
+  const result = new DynamicModel({ count: 0 })
+  try {
+    $app.db().newQuery('SELECT COUNT(*) as count FROM logs').one(result)
+  } catch (queryError) {
+    $app.logger().error('Failed to query total logs: ' + queryError)
+    return e.json(500, {
+      error: 'Internal server error: could not retrieve count',
+    })
+  }
+
+  // 4. 返回总记录数
+  return e.json(200, {
+    total_visit: result,
+  })
+})
+```
+
+**优化建议**：
+
+- 每次访问都同步调用外部 IP 解析接口，会显著增加响应时间，建议改为异步或在客户端上报。
+- `logs` 表会持续增长，应定期归档或只保留近期数据。
+- 字段名 `fringerPrint` 疑似笔误，如非历史原因，建议改为 `fingerprint`。
+
+## 返回日志数据
+
+如果只想统计接口访问次数，可以直接查询 PocketBase 的请求日志，而不必自建表：
+
+```ts [demo.pb.ts]
+/// <reference path="../pb_data/types.d.ts" />
+
+routerAdd('GET', '/api/visit', e => {
+  const total_visit = new DynamicModel({ count: 1 })
+  $app
+    .logQuery()
+    .select('count(*) as count')
+    .andWhere($dbx.exp("json_extract(data, '$.url') = '/api/visit'"))
+    .one(total_visit)
+  return e.json(200, {
+    total_visit: total_visit,
+  })
+})
+```
+
+注意：PocketBase 的请求日志有保留期限，统计结果只代表日志保留期内的数据。

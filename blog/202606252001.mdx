@@ -1,0 +1,65 @@
+---
+title: '用Vue+Lenis+Tailwind实现顶栏随页面垂直滚动方向收缩'
+description: '监听滚动方向写入 data-direction，再用 Tailwind 的 data 变体控制顶栏向下滚动收起、向上滚动出现。'
+keywords: ['CSS', 'Vue', 'Tailwind']
+---
+
+<Info>发布于 2026-06-25</Info>
+
+## 效果说明
+
+很多站点会做这样的交互：页面向下滚动时顶栏收起，向上滚动时顶栏重新出现，既节省可视空间，又不会让导航彻底消失。
+
+实现思路很简单：监听滚动方向，把方向写入 `data-direction`，再用 Tailwind 的 `data-*` 变体控制 `translate-y`。
+
+## 组件代码
+
+```vue
+<template>
+  <!-- 在项目中，这里的 <VueLenis> 组件应该放到 app.vue -->
+  <VueLenis root :options="lenisOptions">
+    <header
+      :data-direction="scrollDirection"
+      :class="[
+        'sticky top-0',
+        'w-full h-10 bg-gray-400',
+        'transition-transform duration-300 ease-in-out',
+        'data-[direction=-1]:translate-y-0 data-[direction=1]:-translate-y-full',
+      ]"
+    >
+      demo
+    </header>
+  </VueLenis>
+</template>
+
+<script setup lang="ts">
+  import { type LenisOptions } from 'lenis'
+  import { VueLenis, useLenis } from 'lenis/vue'
+
+  const lenisOptions: LenisOptions = {
+    smoothWheel: true,
+  }
+
+  /** 当前滚动方向，1 向下，-1 向上 */
+  const scrollDirection = ref<number>(-1)
+
+  useLenis(lenis => {
+    scrollDirection.value = lenis.direction
+  })
+</script>
+```
+
+## 关键点
+
+1. **`data-direction` 作为状态载体**：把滚动方向写成属性，而不是直接拼接 class 字符串，模板更干净，也方便调试。
+2. **Tailwind 的 `data-*` 变体**：`data-[direction=1]:-translate-y-full` 表示当 `data-direction="1"` 时向上移动自身高度，从而隐藏顶栏。
+3. **`useLenis` 的回调**：Lenis 每次滚动都会回调，参数是 Lenis 实例，`instance.direction` 为 `1` 表示向下、`-1` 表示向上。直接赋值即可，不需要额外节流。
+4. **过渡动画**：`transition-transform` 让收起和展开是平滑的，`duration-300` 可以按需要调整。
+
+## 注意事项
+
+- **顶部吸附**：`sticky top-0` 需要父级没有 `overflow: hidden`，否则定位会失效，原因见另一篇关于 `overflow` 与 `position` 的笔记。
+- **首次加载**：`scrollDirection` 的初始值设为 `-1`，保证页面刚打开时顶栏是展开状态。
+- **Lenis 的作用范围**：`<VueLenis root>` 应该放在 `app.vue` 层级，让整个页面共享同一个滚动实例，否则多个实例会互相干扰。
+- **无障碍**：顶栏隐藏后，键盘用户仍可能通过 Tab 聚焦到不可见的链接。可以配合 `aria-hidden` 或 `inert` 处理。
+- **性能**：`useLenis` 的回调频率较高，回调内只做简单的赋值，避免在其中触发复杂计算。

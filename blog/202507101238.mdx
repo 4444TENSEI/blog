@@ -1,0 +1,98 @@
+---
+title: 'Python+Flask实现便捷SMTP邮件HTTP在线接口'
+description: '把发邮件封装成 HTTP 接口，用 Flask 实现一个支持发送 HTML 邮件的最小可用版本。'
+keywords: ['SMTP']
+---
+
+<Info>发布于 2025-07-10</Info>
+
+## 用途
+
+把发邮件这件事封装成一个 HTTP 接口，任何能发请求的地方（前端、脚本、其他服务）都可以直接调用，不用在每个项目里重复配置 SMTP。
+
+下面用 Flask 实现一个最小可用的版本，支持发送 HTML 邮件。
+
+## 路由部分
+
+```python main.py
+from flask import Blueprint, jsonify, request
+from api.send_email import send_html_email
+
+email_bp = Blueprint("email_bp", __name__, url_prefix="/api/email")
+
+
+@email_bp.route("/send", methods=["POST"])
+def send_email_api():
+    data = request.json
+    result = send_html_email(
+        subject=data["subject"],
+        html_content=data["content"],
+        recipients=data["recipients"],
+        nickname="Flask通知",
+    )
+    return jsonify({"code": 200, "msg": result})
+```
+
+## 发信部分
+
+```python /api/send_email.py
+import smtplib
+from email.mime.text import MIMEText
+from email.header import Header
+from email.utils import formataddr
+from config.init import SMTP_HOST, SMTP_PORT, SENDER_EMAIL, SENDER_PSW
+
+
+def send_html_email(
+    subject,        # 邮件主题
+    html_content,   # 邮件内容（HTML）
+    recipients,     # 收件人邮箱地址列表
+    nickname,       # 发件人昵称
+    timeout=20,     # 发送超时
+):
+    # 创建 HTML 邮件对象
+    msg = MIMEText(html_content, "html", "utf-8")
+    # 修复 From 头格式（核心修复）
+    msg["From"] = formataddr((nickname, SENDER_EMAIL))
+    msg["To"] = Header(",".join(recipients), "utf-8")
+    msg["Subject"] = Header(subject, "utf-8")
+    # 建立 SMTP 连接
+    server = None
+    try:
+        server = smtplib.SMTP_SSL(host=SMTP_HOST, port=SMTP_PORT, timeout=timeout)
+        # 调试
+        # print("开始连接...")
+        # server.set_debuglevel(1)
+        # print("开始登录...")
+        server.login(user=SENDER_EMAIL, password=SENDER_PSW)
+        # print("开始发送...")
+        server.sendmail(
+            from_addr=SENDER_EMAIL, to_addrs=recipients, msg=msg.as_string()
+        )
+        return "邮件发送成功"
+    except smtplib.SMTPException as err:
+        return f"邮件发送失败: {err}"
+    except OSError as err:
+        # 网络超时、连接被拒绝等
+        return f"邮件发送失败（网络错误）: {err}"
+    finally:
+        if server is not None:
+            server.quit()
+```
+
+## 关键点说明
+
+1. **`formataddr` 处理发件人**：直接拼接 `昵称 <邮箱>` 时，中文昵称可能被错误编码，`formataddr` 会自动处理编码和格式，避免 `From` 头解析失败。
+2. **`Header` 编码主题**：包含中文的主题必须经过编码，否则部分邮件客户端会显示乱码。
+3. **`SMTP_SSL` 与端口**：QQ 邮箱、163 等通常使用 465 端口配 `SMTP_SSL`；如果服务商使用 587 端口，应改为 `smtplib.SMTP` 并调用 `starttls()`。
+4. **`finally` 中关闭连接**：即使发送失败也要释放连接，否则会累积大量未关闭的会话。
+5. **授权码而非登录密码**：国内邮箱通常需要在设置中开启 SMTP 服务并生成「授权码」，配置里应填写授权码。
+
+## 需要注意的问题
+
+- **异常覆盖范围**：`smtplib.SMTPException` 覆盖不到网络超时（`socket.timeout`）、连接被拒绝等错误，上面的代码额外捕获了 `OSError`。返回给调用方的信息里应区分「认证失败」和「网络异常」。
+- **`server` 可能未初始化**：如果 `SMTP_SSL` 构造失败，`finally` 中的 `server.quit()` 会抛出 `UnboundLocalError`，所以先把 `server` 置为 `None` 再判断。
+- **接口安全**：这个接口相当于一个开放的邮件发送器，必须加鉴权（如 API Key）和频率限制，否则容易被滥用发垃圾邮件。
+- **收件人校验**：`recipients` 建议做格式校验并限制数量，避免一次请求发送过多邮件。
+- **同步阻塞**：Flask 默认同步处理请求，发信较慢时会占用工作线程，高并发场景应改为异步任务队列。
+- **HTML 内容**：如果 `html_content` 来自用户输入，应先做转义或使用模板，避免在邮件中注入脚本。

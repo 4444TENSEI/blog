@@ -1,0 +1,57 @@
+---
+title: '开发提效：VSCode配置'
+description: 'VSCode 的大部分编辑体验都可以通过设置项调整，搜索关键词按需修改即可。'
+keywords: ['VSCode', 'Config']
+---
+
+<Info>发布于 2023-06-15</Info>
+
+VSCode 的大部分编辑体验都可以通过设置项调整。打开设置（`Ctrl + ,`），搜索下方给出的关键词，按需修改即可。
+
+## HTML 标签相关
+
+1. **修改标签时前后同步更新**
+
+   ```text
+   Editor: Linked Editing
+   ```
+
+   开启后，修改开始标签的名字，结束标签会同步变化，省去手动改两次的麻烦。
+
+2. **自动闭合 HTML 标签**
+
+   ```text
+   html: auto closing tags
+   ```
+
+   输入 `<div` 后自动补全为 `<div></div>`。
+
+3. **显示括号对连接线**
+
+   ```text
+   Editor › Guides: Bracket Pairs
+   ```
+
+   设置为 `active` 时，光标位于括号对内部才会显示彩色连接线，视觉干扰更小。
+
+4. **括号对缩进背景着色**
+
+   ```text
+   Editor › Bracket Pair Colorization: Enabled
+   ```
+
+   让不同层级的括号使用不同颜色，长嵌套代码更容易辨认。
+
+5. **自动闭合各类括号**
+
+   ```text
+   Editor: Auto Closing Brackets
+   ```
+
+   输入 `(`、`[`、`{` 时自动补全对应的右括号。
+
+## 建议
+
+- 这些设置可以写入用户设置（全局生效），也可以写入项目的 `.vscode/settings.json`（随仓库共享给团队）。
+- 团队项目中，格式化、缩进等风格类配置建议放进项目设置，避免每个人的全局配置不同导致 diff 噪音。
+- 设置项名称可能随 VSCode 版本变化，搜索不到时可以直接在设置界面的搜索框里输入关键字。

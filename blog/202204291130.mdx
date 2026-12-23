@@ -1,0 +1,40 @@
+---
+title: "1秒激活Windows+Office"
+description: "记录个人在测试环境中激活Windows与Office的操作过程，分联网和离线两种环境。"
+keywords: ["Windows", "Office"]
+---
+
+<Info>发布于 2022-04-29</Info>
+
+> 本文仅记录个人在测试环境中的操作过程。请确保你使用的系统与办公软件拥有合法授权，生产环境请通过官方渠道购买。
+
+## 联网环境
+
+1. 以管理员身份打开 PowerShell 或命令提示符，运行：
+
+   ```powershell
+   irm https://massgrave.dev/get | iex
+   ```
+
+2. 在出现的菜单中选择 `1`，回车执行。
+
+该脚本会联网下载激活组件并完成后续步骤，过程中需要保持网络畅通。
+
+## 离线环境
+
+- 使用 [KMS 工具](https://wwp.lanzout.com/iqrRF1tjbi7g) 一键激活。
+
+<Note>
+这个 KMS 工具还附带了不少实用选项，主要/附带功能预览：
+</Note>
+
+![插图1](https://testingcf.jsdelivr.net/gh/4444TENSEI/CDN@main/img/server/blog/article/20240429-422/01.webp)
+
+![插图2](https://testingcf.jsdelivr.net/gh/4444TENSEI/CDN@main/img/server/blog/article/20240429-422/02.webp)
+
+## 注意事项
+
+- 激活状态与硬件、系统版本绑定，更换主板或重装系统后可能需要重新处理。
+- 第三方脚本和工具存在安全风险，运行前建议先确认来源，并在虚拟机中测试。
+- KMS 激活通常有 180 天的有效期限制，到期后需要重新执行。
+- 如果只是个人学习使用，可以考虑 Windows 自带的未激活模式，或使用学校、公司提供的正版授权。

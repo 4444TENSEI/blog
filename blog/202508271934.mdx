@@ -1,0 +1,75 @@
+---
+title: 'ps1模拟键鼠点击'
+description: '用 PowerShell 调用 SendKeys 模拟键盘操作，把开启高级共享设置的点击动作固化成脚本。'
+keywords: ['PowerShell']
+---
+
+<Info>发布于 2025-08-27</Info>
+
+## 背景
+
+Windows 的「高级共享设置」藏在多层设置页面里，如果经常需要在多台机器上重复开启，手动点选很费时间。用 PowerShell 调用 `SendKeys` 模拟键盘操作，可以把这一串点击动作固化成脚本。
+
+这种方式的本质是「录制键盘操作」，因此依赖界面布局和系统语言，换一台机器或换一个系统版本就可能失效，适合临时批量处理，不适合作为长期自动化方案。
+
+## 用键鼠模拟点击方式开启文件夹高级共享
+
+```powershell [demo.ps1]
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+# 给用户一点准备时间
+Start-Sleep -Seconds 2
+
+# 打开 Windows 搜索
+[System.Windows.Forms.SendKeys]::SendWait("^{ESC}")
+Start-Sleep -Milliseconds 500
+
+# 输入搜索关键词
+[System.Windows.Forms.SendKeys]::SendWait("Manage Advanced Sharing Settings")
+Start-Sleep -Milliseconds 500
+
+# 按下 Enter
+[System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+Start-Sleep -Seconds 2  # 等待窗口打开
+
+# 发送 4 个 Tab
+for ($i = 0; $i -lt 4; $i++) {
+    [System.Windows.Forms.SendKeys]::SendWait("{TAB}")
+    Start-Sleep -Milliseconds 200
+}
+
+# 按下空格
+[System.Windows.Forms.SendKeys]::SendWait(" ")
+Start-Sleep -Milliseconds 300
+
+# 再发送 3 个 Tab
+for ($i = 0; $i -lt 3; $i++) {
+    [System.Windows.Forms.SendKeys]::SendWait("{TAB}")
+    Start-Sleep -Milliseconds 200
+}
+
+# 再次按下空格
+[System.Windows.Forms.SendKeys]::SendWait(" ")
+```
+
+## 说明
+
+- `SendKeys` 只能把按键发送到当前拥有焦点的窗口，执行期间不要切换到其他程序。
+- 每个步骤之间的 `Start-Sleep` 是为了等待界面响应。机器较慢时可以适当延长，否则按键会落到错误的控件上。
+- `{TAB}` 的数量取决于目标页面的控件顺序，系统语言或版本不同时，需要自行调整。
+- 脚本中的搜索关键词是英文，中文系统需要换成对应的中文关键词。
+
+## 更稳妥的替代方案
+
+如果目的只是批量管理共享目录，不必模拟按键，可以直接使用系统自带的命令：
+
+```powershell
+# 查看当前共享
+Get-SmbShare
+
+# 创建共享并指定权限
+New-SmbShare -Name 'Public' -Path 'D:\Public' -FullAccess 'Everyone'
+```
+
+网络发现、密码保护共享等开关也可以通过组策略统一配置，或用 `Set-NetFirewallRule` 放行对应的防火墙规则。这些方式不依赖界面布局，脚本更稳定。

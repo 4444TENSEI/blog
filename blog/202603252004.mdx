@@ -1,0 +1,127 @@
+---
+title: '利用tabindex提升前端用户体验'
+description: '理解 tabindex 的取值与最佳实践，让网页的键盘导航更友好、更易访问。'
+keywords: ['Frontend', 'Best Practice']
+---
+
+<Info>发布于 2026-03-25</Info>
+
+> 理解 `tabindex`：让网页的键盘导航更友好、更易访问。
+
+在现代 Web 开发中，**键盘导航**是无障碍访问（Accessibility，简称 a11y）的基础之一。许多用户（如视力障碍者、运动障碍者，或单纯不喜欢用鼠标的人）完全依赖 **Tab 键**浏览页面。如果按下 Tab 后焦点跳跃混乱、跳过重要内容，甚至根本无法操作，就会严重影响使用体验，也可能不符合 WCAG（Web Content Accessibility Guidelines）的要求。
+
+`tabindex` 这个全局 HTML 属性，正是控制元素**焦点顺序**（focus order）和**是否可聚焦**的关键工具。但它也是一把双刃剑：用得好能显著提升可访问性，用得不好反而会制造混乱。
+
+本文从基础到实践，梳理 `tabindex` 的工作原理、最佳实践、常见错误，以及在 Vue/Nuxt 等框架中的实际用法。
+
+## 1. `tabindex` 是什么？
+
+`tabindex` 接受整数值，主要控制两件事：
+
+- 元素是否能通过 Tab 键获得焦点；
+- 元素在焦点序列中的位置。
+
+具体取值的含义：
+
+- **`tabindex="0"`**（最常用）
+  让原本**不可聚焦**的元素（如 `<div>`、`<span>`）加入自然的 Tab 顺序。焦点按元素在 **DOM 中的出现顺序**导航。适合自定义交互组件，例如卡片、自定义按钮。
+
+- **`tabindex="-1"`**（程序化聚焦）
+  元素**不会**出现在 Tab 顺序中，但可以通过 JavaScript 的 `element.focus()` 获得焦点。常用于模态框打开时聚焦标题、动态加载的内容、需要脚本控制的隐藏区域。
+
+- **`tabindex="1"`、`2`、`3`...（正整数）**
+  **强烈不推荐**。所有正整数元素会**先于** `tabindex="0"` 和默认可聚焦元素被访问，并按数值从小到大排序。这很容易让焦点顺序与视觉布局、屏幕阅读器的阅读顺序不一致。
+
+**MDN 和 W3C 的建议**：只使用 `0` 和 `-1`，避免正整数值。
+
+## 2. 为什么优先使用原生 HTML 元素？
+
+大多数情况下，你**根本不需要** `tabindex`。
+
+- `<button>`、`<a>`、`<input>`、`<select>`、`<textarea>` 等原生交互元素默认就可聚焦，且自带正确的键盘行为（Enter/Space 激活等）。
+- 直接使用原生元素，比给 `<div role="button" tabindex="0">` 再手动补键盘事件更可靠，也更符合语义。
+
+**黄金法则**：先用语义化的 HTML；只有当原生元素确实无法满足需求时，才考虑 `tabindex="0"` 配合 ARIA 角色。
+
+## 3. 最佳实践
+
+- **保持自然的 Tab 顺序**：尽量通过调整 DOM 结构（源码顺序）控制焦点流，而不是用 `tabindex` 硬编码顺序。视觉布局交给 CSS（Flex/Grid）处理即可。
+- **用 `tabindex="0"` 让自定义组件可访问**：例如可滚动面板、卡片组、自定义下拉菜单。
+- **用 `tabindex="-1"` 管理模态框和动态焦点**：
+
+  ```html [demo.html]
+  <div id="modal" role="dialog" aria-modal="true">
+    <h2 tabindex="-1" id="modal-title">标题</h2>
+    <!-- 内容 -->
+    <button>关闭</button>
+  </div>
+  ```
+
+  打开模态框时执行：`document.getElementById('modal-title').focus();`
+
+- **为可滚动容器添加焦点**：长内容区域加上 `tabindex="0"`，键盘用户才能用方向键滚动查看。
+- **结合 ARIA**：给自定义元素加上 `role="button"`、`role="tab"` 等，并处理 `keydown` 事件（同时支持 Enter 和 Space）。
+- **测试**：只用键盘（Tab、Shift+Tab、Enter）完整走一遍页面；再用屏幕阅读器（NVDA、VoiceOver）验证。
+
+## 4. 常见错误及后果
+
+- **滥用正整数 `tabindex`**：焦点「乱跳」，屏幕阅读器用户完全迷失方向。axe、Lighthouse 等工具会直接标记为问题。
+- **给非交互元素加 `tabindex="0"`**：如段落、标题、图片。用户会奇怪地停在这些地方，却无法进行任何操作。
+- **忘记处理键盘事件**：只加了 `tabindex="0"` 和 `onclick`，却没监听 `keydown`，键盘用户按 Enter 时什么都不会发生。
+- **在 Flex/Grid 布局中不调整 DOM 顺序**：视觉上从左到右，但 DOM 顺序不同，焦点顺序就会混乱。
+- **SPA 路由切换后焦点丢失**：Nuxt/Vue 项目中常见。解决办法是在新页面渲染后，把焦点移到主要标题（`tabindex="-1"`）。
+
+## 5. 在 Nuxt / Vue 中的实用示例
+
+Nuxt 3 项目中，路由切换后需要为屏幕阅读器「重置」焦点：
+
+```vue [demo.vue]
+<script setup>
+  import { onMounted, ref, nextTick } from 'vue'
+
+  const mainHeading = ref(null)
+
+  onMounted(async () => {
+    await nextTick()
+    mainHeading.value?.focus()
+  })
+</script>
+
+<template>
+  <h1 ref="mainHeading" tabindex="-1">页面标题</h1>
+  <!-- 其他内容 -->
+</template>
+```
+
+自定义可点击卡片（尽量避免用 div 充当 button）：
+
+```vue [demo.vue]
+<div
+  role="button"
+  tabindex="0"
+  @click="handleClick"
+  @keydown.enter="handleClick"
+  @keydown.space.prevent="handleClick"
+  aria-label="查看详情"
+>
+  卡片内容
+</div>
+```
+
+可滚动侧边栏：
+
+```html [demo.html]
+<aside tabindex="0" style="overflow: auto; max-height: 400px;">长列表内容...</aside>
+```
+
+## 6. 总结
+
+`tabindex` 是辅助工具，不是万能钥匙。核心原则：
+
+1. 优先使用原生语义 HTML。
+2. 只在必要时使用 `tabindex="0"` 或 `"-1"`。
+3. 永远不要用正整数来「调整顺序」。
+4. 始终配合键盘事件处理和 ARIA 角色。
+5. 多测试：纯键盘操作 + 屏幕阅读器 + 自动化工具（Lighthouse、axe DevTools）。
+
+遵循这些实践，网站不仅能通过 WCAG 2.1/2.2 的检查，也能真正为所有用户提供顺畅的体验。

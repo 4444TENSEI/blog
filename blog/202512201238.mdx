@@ -1,0 +1,70 @@
+---
+title: 'CSS笔记：父元素overflow将导致子元素position属性失效'
+description: '给子元素设置 sticky 或 fixed 后滚动时没有吸附效果，原因是父元素的 overflow 创建了新的滚动容器。'
+keywords: ['Tailwind']
+---
+
+<Info>发布于 2025-12-20</Info>
+
+## 问题现象
+
+给子元素设置了 `sticky`（或 `fixed`），但滚动时完全没有吸附效果，看起来就像普通的静态元素。
+
+## 原因
+
+`position: sticky` 等定位属性是相对于最近的**滚动容器**（scroll container）计算的。当父元素设置了 `overflow: hidden`、`overflow: auto` 或 `overflow: scroll` 时，它自己就成了一个新的滚动容器，同时也创建了新的块级格式化上下文（BFC）。
+
+于是粘性定位的参考点从「视口」变成了「这个父元素」：
+
+- 父元素本身没有滚动条时，子元素没有可吸附的滚动空间，表现为「失效」；
+- 父元素高度固定时，子元素只能在父元素内部吸附，而不是跟随页面。
+
+```vue [demo.vue]
+<div :class="['overflow-hidden']">
+  <!-- 这里子元素的定位将会失效！ -->
+  <div :class="['sticky top-4 left-0']" />
+</div>
+```
+
+## 解决方法
+
+### 1. 去掉父级的 overflow
+
+如果 `overflow-hidden` 只是为了裁剪圆角或子元素溢出，可以换一种不影响定位的方式：
+
+```vue [demo.vue]
+<!-- 用 clip 替代 hidden：clip 不会创建滚动容器 -->
+<div class="overflow-clip rounded-xl">
+  <div class="sticky top-4">...</div>
+</div>
+```
+
+需要注意，`overflow: clip` 在旧版浏览器中的支持有限，使用前确认目标环境。
+
+### 2. 调整结构，把 sticky 元素移出 overflow 容器
+
+把需要吸附的元素放到 `overflow` 容器的外层，让它以视口为参考：
+
+```vue [demo.vue]
+<div class="relative">
+  <div class="sticky top-0 z-10">导航</div>
+  <div class="overflow-hidden">...</div>
+</div>
+```
+
+### 3. 让父级成为真正的滚动容器
+
+如果确实需要「在局部区域内吸附」，那就给父元素明确的高度和 `overflow-y: auto`，此时 sticky 会相对于这个父元素工作：
+
+```vue [demo.vue]
+<div class="h-96 overflow-y-auto">
+  <div class="sticky top-0 bg-white">分组标题</div>
+  <div>...</div>
+</div>
+```
+
+## 补充说明
+
+- `overflow: hidden` 导致定位失效的问题不只影响 `sticky`，`position: fixed` 的包含块也可能因为祖先的 `transform`、`filter`、`perspective` 等属性而改变。
+- 排查时可以逐层注释掉祖先元素的 `overflow` 和 `transform`，快速定位是哪一个属性造成的影响。
+- Tailwind 中 `overflow-hidden`、`overflow-auto`、`overflow-scroll` 都会创建滚动容器，只有 `overflow-visible` 和 `overflow-clip` 不会。

@@ -1,0 +1,77 @@
+---
+title: '浏览器拓展开发的特殊数据持久化处理'
+description: '浏览器扩展中不宜使用 localStorage，应改用 browser.storage 持久化数据。'
+keywords: ['Browser', 'Extension']
+---
+
+<Info>发布于 2026-02-28</Info>
+
+## 问题
+
+在浏览器扩展中，`localStorage` 并不是理想的持久化位置：它绑定在具体的页面源上，扩展的 background、popup、content script 之间并不共享同一份数据；而且用户清理站点数据时可能被一并清除。
+
+扩展应该使用 `browser.storage`（Chrome 中为 `chrome.storage`），它提供 `local`、`sync`、`session` 等区域，可以在扩展的各个上下文中共享。
+
+但 VueUse 的 `useColorMode` 默认把值写进 `localStorage`，直接使用会失效。下面的示例通过自定义 `storageRef` 把主题值桥接到扩展的存储空间。
+
+## 示例：结合 VueUse 实现主题值持久化到扩展空间
+
+```ts [demo.ts]
+import { AppTheme } from '~/types/ui/theme'
+import { useColorMode } from '@vueuse/core'
+
+/** 最终持久化到的位置（注意前缀需要符合浏览器规范） */
+const STORAGE_APP_THEME = 'sync:theme'
+/** 主题本地默认值 */
+const DEFAULT_THEME = 'auto' satisfies AppTheme
+
+// 浏览器扩展独立存储空间
+export const extentStorageTheme = storage.defineItem<AppTheme>(STORAGE_APP_THEME)
+
+// 建立一个 ref 作为 useColorMode 的 storageRef
+// 初始值先用 DEFAULT_THEME，之后由 watch 同步
+const themeRef = ref<AppTheme>(DEFAULT_THEME)
+
+// 从 storage 读取真实值（只做一次）
+;(async () => {
+  const stored = await extentStorageTheme.getValue()
+  if (stored) {
+    themeRef.value = stored
+  }
+})()
+
+// 监听临时值变化，同步写入扩展存储
+watch(
+  themeRef,
+  async newValue => {
+    await extentStorageTheme.setValue(newValue)
+  },
+  { immediate: false },
+)
+
+/** 最终供外部使用的主题值 ref */
+export const theme = useColorMode<AppTheme>({
+  // 基于自定义 ref 桥接扩展空间
+  storageRef: themeRef,
+  // 不再持久化到 localStorage，因为当前是浏览器扩展环境
+  storageKey: null,
+  // 绑定自定义 ref 时，需要开启以允许 auto 值
+  emitAuto: true,
+})
+
+export default theme
+```
+
+## 关键点说明
+
+1. **`storage.defineItem`**：来自 `wxt` 等扩展框架的封装，内部对应 `browser.storage`。`sync:` 前缀表示使用同步存储区域，会随浏览器账号同步；`local:` 则只存在本机。
+2. **`storageRef` 桥接**：`useColorMode` 只负责读写传入的 ref，不关心它背后是什么存储，因此可以用任意响应式对象替换 `localStorage`。
+3. **`storageKey: null`**：明确告诉 VueUse 不要再写入 `localStorage`，否则会在页面上下文中多出一份无效数据。
+4. **`emitAuto: true`**：使用自定义 ref 时，需要开启该选项才能正确识别 `auto` 状态。
+
+## 注意事项
+
+- **初始化是异步的**：`getValue()` 返回 Promise，首次渲染时主题可能短暂显示默认值，建议在应用挂载前完成读取，或用 `Suspense` 处理。
+- **跨上下文同步**：`browser.storage.onChanged` 可以在 background、popup 之间同步变更。如果多个界面同时打开，需要额外监听。
+- **存储区域的选择**：`sync` 有容量限制（约 100 KB），存放大对象时应改用 `local`。
+- **权限声明**：使用 `storage` API 需要在 `manifest.json` 中声明 `"storage"` 权限。

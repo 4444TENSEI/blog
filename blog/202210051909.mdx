@@ -1,0 +1,134 @@
+---
+title: "将JS进行混淆、压缩、打包，并作为CDN发布"
+description: "用Vite把JS打包成UMD格式并压缩，再通过GitHub和jsDelivr作为CDN发布，一行script即可引入。"
+keywords: ["Github", "CDN", "JS", "jsDelivr"]
+---
+
+<Info>发布于 2022-10-05</Info>
+
+## 目标
+
+写了一个小工具，希望别人只需要一行 `<script>` 就能使用，不必安装 npm 包。这就需要：
+
+1. 把代码打包成浏览器可直接运行的 UMD 格式；
+2. 压缩、混淆，减小体积；
+3. 托管到 CDN，通过固定 URL 引入。
+
+UMD（Universal Module Definition）是一种兼容性很好的模块格式，同时支持 CommonJS、AMD 和全局变量三种使用方式。本文使用 Vite 把一个名为 `demo` 的模块打包成 UMD，并按版本号分目录存放，最后通过 jsDelivr 发布。
+
+## 初始化项目
+
+```sh
+npm init -y
+npm install vite rollup-plugin-terser --save-dev
+```
+
+在项目根目录下创建以下文件：
+
+1. `src/demo.js`：最终要发布的 JS 源码，这里只写一个示例函数；
+2. `vite.config.js`：需要自建，Vite 配置文件；
+3. `package.json`：初始化时自动生成，只需修改 `scripts` 部分。
+
+<CodeGroup>
+
+```js src/demo.js
+export function sayHello() {
+  console.log('Hello from Demo module!')
+}
+```
+
+```json package.json
+{
+  "name": "demo",
+  "version": "0.1.0",
+  "main": "index.js",
+  "scripts": {
+    "build": "vite build"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "devDependencies": {
+    "rollup-plugin-terser": "^7.0.2",
+    "vite": "^5.4.8"
+  }
+}
+```
+
+```js vite.config.js
+import { defineConfig } from 'vite'
+import fs from 'fs'
+import path from 'path'
+
+const packageJson = fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')
+const packageObj = JSON.parse(packageJson)
+const version = packageObj.version
+
+export default defineConfig({
+  build: {
+    outDir: `npm/v${version}`,
+    lib: {
+      entry: 'src/demo.js',
+      name: 'Demo',
+      fileName: format => `demo.js`,
+      formats: ['umd'],
+    },
+    minify: 'terser',
+    sourcemap: false,
+  },
+})
+```
+
+</CodeGroup>
+
+配置要点：
+
+- `outDir: npm/v${version}`：读取 `package.json` 的版本号作为输出目录，每次发版都会生成新目录，旧版本仍可访问；
+- `lib.name: 'Demo'`：UMD 格式下挂到 `window` 上的全局变量名；
+- `formats: ['umd']`：只输出 UMD，产物可以直接用 `<script>` 引入；
+- `minify: 'terser'`：使用 terser 压缩，体积更小。
+
+## 打包
+
+```sh
+pnpm build
+```
+
+执行后会根据 `package.json` 中的版本号和 `vite.config.js` 中的 `outDir`，把产物输出到 **`npm/v0.1.0/`** 目录下。
+
+把打包结果提交到 `GitHub` 仓库，再借助 `jsDelivr` 的链接引入即可。
+
+## CDN 引入示例
+
+jsDelivr 支持直接读取 GitHub 仓库中的文件，URL 规则如下：
+
+```text
+https://cdn.jsdelivr.net/gh/{用户名}/{仓库名}@{版本或分支}/{文件路径}
+```
+
+假设仓库地址是 `https://github.com/4444TENSEI/AlistUploaderJS`，产物位于 `npm/v0.1.0/alist-uploader.js`：
+
+| GitHub 用户名 | 仓库名称        | 打包成品在仓库中的位置       |
+| ------------- | --------------- | ---------------------------- |
+| 4444TENSEI    | AlistUploaderJS | npm/v0.1.0/alist-uploader.js |
+
+对应的 CDN 地址就是：
+
+```text
+https://testingcf.jsdelivr.net/gh/4444TENSEI/AlistUploaderJS/npm/v0.1.0/alist-uploader.js
+```
+
+最终在 HTML 中这样引入：
+
+```html demo.html
+<script src="https://testingcf.jsdelivr.net/gh/4444TENSEI/AlistUploaderJS/npm/v0.1.0/alist-uploader.js"></script>
+```
+
+## 注意事项
+
+- **锁定版本号**：URL 中使用 tag 或版本目录，避免上游更新导致使用者的代码突然失效。
+- **CDN 缓存**：jsDelivr 会缓存文件，刚推送的版本可能需要几分钟才能访问，紧急情况下可以使用 `@latest` 或清除缓存。
+- **混淆不等于安全**：压缩后的代码依然可以被还原，不要在前端代码里放置密钥。
+- **仓库体积**：每次发版都提交一份产物会让仓库不断变大，必要时可以把旧版本移到单独的发布分支。
+- **许可证**：如果要发布到 npm，还需要补充 `files`、`exports` 等字段，并选择开源协议。
